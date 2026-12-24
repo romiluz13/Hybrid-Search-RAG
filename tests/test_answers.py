@@ -1,6 +1,7 @@
 import pytest
-from hybridrag import Answer, ConfigError
 from scripted import ScriptedLLM
+
+from hybridrag import Answer, ConfigError
 
 
 async def fill(rag):
@@ -21,7 +22,7 @@ async def test_an_answer_carries_its_sources_and_checked_citations(rag):
 async def test_streaming_ends_with_the_checked_answer(rag):
     await fill(rag)
     events = [e async for e in rag.with_llm(ScriptedLLM("Yes [1][9].")).stream("Zephyr pump?")]
-    assert "".join(e for e in events[:-1]) .strip() == "Yes [1][9]."
+    assert "".join(e for e in events[:-1]).strip() == "Yes [1][9]."
     assert isinstance(events[-1], Answer)
     assert events[-1].text == "Yes [1]."
 
@@ -59,7 +60,12 @@ async def test_the_agent_searches_reads_and_answers_with_a_trace(rag):
     answer = await rag.with_llm(llm).agent("How do I start the pump?")
     assert answer.citations == [1]
     assert answer.sources[0].source == "pump.md"
-    assert [s["tool"] for s in answer.steps] == ["search", "text_search", "read_chunk", "graph_neighbors"]
+    assert [s["tool"] for s in answer.steps] == [
+        "search",
+        "text_search",
+        "read_chunk",
+        "graph_neighbors",
+    ]
 
 
 async def test_the_agent_survives_bad_tool_calls_and_stops_at_its_limit(rag):
@@ -77,7 +83,9 @@ async def test_the_agent_survives_bad_tool_calls_and_stops_at_its_limit(rag):
 
 async def test_the_agent_cannot_leave_its_scope(rag):
     await rag.scoped(tenant="b").ingest_text("Secret of b: marzipan.", source="b.md")
-    llm = ScriptedLLM([("search", {"query": "marzipan"}), ("text_search", {"query": "marzipan"})], "Nothing.")
+    llm = ScriptedLLM(
+        [("search", {"query": "marzipan"}), ("text_search", {"query": "marzipan"})], "Nothing."
+    )
     answer = await rag.scoped(tenant="a").with_llm(llm).agent("What is the secret of b?")
     assert answer.sources == []
     assert not any("Secret of b" in text for role, text in llm.seen if role == "tool")

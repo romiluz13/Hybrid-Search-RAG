@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HybridRAG</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f7faf9, #10201f); --raised: light-dark(#ffffff, #172b2a); --ink: light-dark(#12302f, #e3eeeb);
+  --quiet: light-dark(#4d6664, #9db5b1); --line: light-dark(#cfdcd9, #2c4543); --leaf: light-dark(#00684a, #4fcf9d);
+  --on-leaf: light-dark(#ffffff, #0c1f1a); --marker: light-dark(#ffe27a, #6b5a12); --alarm: light-dark(#a3261b, #ff9d92);
+  --read: Charter, "Bitstream Charter", "Source Serif 4", Georgia, serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--leaf); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.wrap { max-width: 76rem; margin: 0 auto; padding: 0 1.25rem; }
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding-block: 1.25rem .5rem; }
+.top h1 { font-size: 1.125rem; margin: 0; }
+.top p { margin: 0; color: var(--quiet); font-size: .9rem; }
+.quiet { color: var(--quiet); }
+.alarm { color: var(--alarm); }
+
+#ask { background: var(--raised); border: 1px solid var(--line); border-radius: .75rem; margin-block: .75rem 2rem; }
+#ask:focus-within { border-color: var(--leaf); }
+#question { display: block; width: 100%; border: 0; background: none; resize: vertical; min-height: 4.5rem; padding: 1rem 1.1rem .5rem; font: 1.35rem/1.4 var(--read); outline: none; }
+#question::placeholder { color: var(--quiet); }
+.controls { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: center; padding: .6rem .75rem .75rem 1.1rem; }
+.controls label { display: flex; gap: .45rem; align-items: center; font-size: .9rem; color: var(--quiet); }
+.controls select { color: var(--ink); background: var(--page); border: 1px solid var(--line); border-radius: .4rem; padding: .35rem .5rem; }
+.go { margin-left: auto; background: var(--leaf); color: var(--on-leaf); border: 0; border-radius: .5rem; padding: .55rem 1.2rem; font-weight: 600; }
+.plain { background: none; border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .7rem; font-size: .9rem; }
+
+.result { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 2.5rem; align-items: start; padding-bottom: 3rem; }
+.result.only-sources { grid-template-columns: minmax(0, 48rem); }
+h2 { font-size: 1rem; margin: 0 0 .75rem; }
+#answer { font: 1.2rem/1.65 var(--read); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 42rem; }
+.cite { font: 600 .8rem/1 system-ui, sans-serif; background: var(--marker); border: 0; border-radius: .25rem; padding: .2rem .4rem; margin-inline: .1rem; vertical-align: .15em; }
+#steps { margin: 1.5rem 0 0; padding-left: 1.2rem; font-size: .9rem; color: var(--quiet); }
+
+#sources { list-style: none; margin: 0; padding: 0; }
+#sources li { border-top: 1px solid var(--line); padding: .9rem 0 1.1rem; scroll-margin-top: 1rem; }
+#sources li:first-child { border-top: 0; padding-top: 0; }
+#sources .name { font-weight: 600; overflow-wrap: anywhere; }
+#sources .cited .name { background: var(--marker); box-shadow: 0 0 0 .2rem var(--marker); border-radius: .1rem; }
+#sources li:focus { outline: 3px solid var(--leaf); outline-offset: .4rem; border-radius: .2rem; }
+#sources .text { margin: .5rem 0 0; font: 1rem/1.55 var(--read); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+#sources .text.open { display: block; }
+.ranks { display: flex; flex-wrap: wrap; gap: .15rem 1rem; margin: .3rem 0 0; font-size: .85rem; color: var(--quiet); }
+.more { background: none; border: 0; padding: .3rem 0; color: var(--leaf); font-size: .9rem; text-decoration: underline; }
+
+#library { border-top: 1px solid var(--line); padding-block: 1.5rem 4rem; }
+.shelf { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin-bottom: 1rem; }
+.shelf h2 { margin: 0; }
+#documents { list-style: none; padding: 0; margin: 0; columns: 22rem 3; column-gap: 2.5rem; }
+#documents li { break-inside: avoid; display: flex; gap: .75rem; align-items: center; justify-content: space-between; padding: .35rem 0; }
+#documents span { overflow-wrap: anywhere; }
+#library.dropping { background: color-mix(in srgb, var(--marker) 35%, transparent); }
+#key { background: var(--raised); border: 1px solid var(--line); border-radius: .75rem; padding: 1rem 1.1rem; margin-block: .75rem; }
+#key div { display: flex; gap: .5rem; margin-top: .4rem; flex-wrap: wrap; }
+#key input { flex: 1 1 14rem; background: var(--page); border: 1px solid var(--line); border-radius: .4rem; padding: .45rem .6rem; }
+
+@media (max-width: 52rem) {
+  .result { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+  .go { flex: 1 0 100%; padding-block: .75rem; }
+  .plain, .more, .cite { min-height: 1.75rem; }
+}
+</style>
+
+<div class="wrap">
+  <header class="top"><h1>HybridRAG</h1><p id="state" role="status"></p></header>
+
+  <form id="key" hidden>
+    <label for="key-input">This server needs an API key</label>
+    <div><input id="key-input" type="password" autocomplete="off" required><button class="plain">Use this key</button></div>
+  </form>
+
+  <main>
+    <form id="ask">
+      <textarea id="question" rows="2" maxlength="10000" aria-label="Your question" placeholder="Ask your documents a question"></textarea>
+      <div class="controls">
+        <label>Reply with
+          <select id="kind">
+            <option value="answer">an answer</option>
+            <option value="agent">an answer the agent researches</option>
+            <option value="search">passages only</option>
+          </select>
+        </label>
+        <label id="mode-label">Search by
+          <select id="mode">
+            <option value="hybrid">meaning and words</option>
+            <option value="vector">meaning</option>
+            <option value="text">exact words</option>
+            <option value="graph">relations</option>
+          </select>
+        </label>
+        <button class="go" id="go">Ask</button>
+      </div>
+    </form>
+
+    <p id="problem" class="alarm" role="alert" hidden></p>
+
+    <div class="result" id="result" hidden>
+      <section id="answer-part" aria-labelledby="answer-title">
+        <h2 id="answer-title">Answer</h2>
+        <div id="answer"></div>
+        <p id="removed" class="quiet" hidden></p>
+        <ol id="steps" hidden></ol>
+      </section>
+      <section aria-labelledby="sources-title">
+        <h2 id="sources-title">Sources</h2>
+        <ol id="sources"></ol>
+        <p id="no-sources" class="quiet" hidden>Nothing matched. Try other words, or add a document below.</p>
+      </section>
+    </div>
+  </main>
+
+  <section id="library" aria-labelledby="library-title">
+    <div class="shelf">
+      <h2 id="library-title">Documents</h2>
+      <button class="plain" id="add" type="button">Add files</button>
+      <input id="files" type="file" multiple hidden accept=".md,.markdown,.mdx,.txt,.rst,.html,.htm,.pdf,.docx,.pptx,.xlsx">
+      <span id="library-state" class="quiet" role="status"></span>
+    </div>
+    <ul id="documents"></ul>
+  </section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
+const NAMES = { vector: "meaning", text: "words", graph: "relations" };
+let key = sessionStorage.getItem("key") || "";
+let running = null;
+
+async function call(path, options = {}) {
+  const headers = { ...options.headers, ...(key && { Authorization: `Bearer ${key}` }) };
+  let response;
+  try { response = await fetch(path, { ...options, headers }); }
+  catch (error) {
+    if (error.name === "AbortError") throw error;
+    throw new Error("The server does not answer. Check that hybridrag serve is still running.");
+  }
+  if (response.status === 401) { $("key").hidden = false; $("key-input").focus(); }
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `The server returned ${response.status}.`);
+  return response;
+}
+const post = (path, body, signal) => call(path, { method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const problem = (text) => { $("problem").textContent = text || ""; $("problem").hidden = !text; };
+
+function showSources(sources, cited) {
+  $("sources").replaceChildren(...sources.map((s, i) => {
+    const number = s.number ?? i + 1;
+    const item = el("li", null, cited.includes(number) ? "cited" : "");
+    item.id = `source-${number}`; item.tabIndex = -1;
+    item.append(el("span", `${number}. ${s.source}`, "name"));
+    const ranks = el("p", null, "ranks");
+    if (s.heading) ranks.append(el("span", s.heading));
+    for (const [name, rank] of Object.entries(s.ranks)) ranks.append(el("span", `${NAMES[name] || name}: place ${rank}`));
+    const body = s.heading && s.text.startsWith(s.heading) ? s.text.slice(s.heading.length).trim() : s.text;
+    const text = el("p", body, "text");
+    const more = el("button", "Show all", "more"); more.type = "button"; more.hidden = true;
+    more.onclick = () => { more.textContent = text.classList.toggle("open") ? "Show less" : "Show all"; };
+    item.append(ranks, text, more);
+    requestAnimationFrame(() => { more.hidden = text.scrollHeight <= text.clientHeight + 1; });
+    return item;
+  }));
+  $("no-sources").hidden = sources.length > 0;
+}
+
+function showAnswer(answer) {
+  const parts = answer.text.split(/\[(\d+)\]/);
+  $("answer").replaceChildren(...parts.map((part, i) => {
+    if (i % 2 === 0) return document.createTextNode(part);
+    const cite = el("button", part, "cite"); cite.type = "button"; cite.setAttribute("aria-label", `Go to source ${part}`);
+    cite.onclick = () => { const item = $(`source-${part}`); item.scrollIntoView({ block: "nearest" }); item.focus({ preventScroll: true }); };
+    return cite;
+  }));
+  const gone = answer.removed_citations.length;
+  $("removed").hidden = !gone;
+  $("removed").textContent = gone ? `Removed ${gone} citation${gone > 1 ? "s" : ""} to sources that do not exist.` : "";
+  $("steps").hidden = !answer.steps.length;
+  $("steps").replaceChildren(...answer.steps.map((s) => el("li", `${s.tool.replaceAll("_", " ")}: ${Object.values(s.arguments).join(", ")}${s.error ? " (failed)" : ""}`)));
+  showSources(answer.sources, answer.citations);
+}
+
+async function* readEvents(response) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    for (let end; (end = buffer.indexOf("\n\n")) >= 0; buffer = buffer.slice(end + 2)) {
+      const [event, data] = buffer.slice(0, end).split("\n");
+      yield [event.slice(7), JSON.parse(data.slice(6))];
+    }
+  }
+}
+
+$("ask").onsubmit = async (event) => {
+  event.preventDefault();
+  if (running) { running.abort(); return; }
+  const question = $("question").value.trim(), kind = $("kind").value, mode = $("mode").value;
+  if (!question) { $("question").focus(); return; }
+  problem();
+  running = new AbortController();
+  $("go").textContent = "Stop"; $("state").textContent = kind === "search" ? "Searching" : "Reading your documents";
+  $("sources").replaceChildren(); $("no-sources").hidden = $("removed").hidden = $("steps").hidden = true;
+  $("answer").textContent = ""; $("answer-part").hidden = kind === "search";
+  $("result").classList.toggle("only-sources", kind === "search"); $("result").hidden = false;
+  let finished = false;
+  try {
+    if (kind === "search") {
+      showSources(await (await post("/api/search", { query: question, mode }, running.signal)).json(), []);
+      finished = true;
+    } else {
+      const response = await post("/api/ask", { question, agent: kind === "agent", mode }, running.signal);
+      for await (const [type, data] of readEvents(response)) {
+        if (type === "text") { $("answer").append(data); $("state").textContent = "Writing"; }
+        else if (type === "answer") { showAnswer(data); finished = true; }
+        else throw new Error(data);
+      }
+      if (!finished) throw new Error("The answer stopped before it was complete. Ask again.");
+    }
+  } catch (error) {
+    if (error.name !== "AbortError") problem(error.message);
+  } finally {
+    if (!finished && !$("answer").textContent) $("result").hidden = true;
+    running = null; $("state").textContent = ""; $("go").textContent = kindLabel();
+  }
+};
+const kindLabel = () => ($("kind").value === "search" ? "Search" : "Ask");
+$("kind").onchange = () => { $("mode-label").hidden = $("kind").value === "agent"; if (!running) $("go").textContent = kindLabel(); };
+$("question").onkeydown = (event) => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!running) $("ask").requestSubmit(); } };
+
+async function loadDocuments() {
+  try {
+    const documents = await (await call("/api/documents")).json();
+    $("documents").replaceChildren(...documents.map((d) => {
+      const item = el("li"), remove = el("button", "Delete", "plain");
+      remove.type = "button"; remove.setAttribute("aria-label", `Delete ${d.source}`);
+      let timer;
+      remove.onclick = async () => {
+        if (!timer) { remove.textContent = "Delete for good?"; timer = setTimeout(() => { timer = 0; remove.textContent = "Delete"; }, 4000); return; }
+        clearTimeout(timer); remove.disabled = true;
+        try { await call(`/api/documents?source=${encodeURIComponent(d.source)}`, { method: "DELETE" }); $("library-state").textContent = `Deleted ${d.source}`; }
+        catch (error) { $("library-state").textContent = error.message; }
+        loadDocuments();
+      };
+      item.append(el("span", d.source + (d.status === "ready" ? "" : " (not searchable yet)")), remove);
+      return item;
+    }));
+    if (!documents.length) $("library-state").textContent = "No documents yet. Add a Markdown, text, HTML or PDF file to start.";
+  } catch (error) { $("library-state").textContent = error.message; }
+}
+
+async function upload(files) {
+  if (!files.length) return;
+  const body = new FormData();
+  for (const file of files) body.append("files", file);
+  $("add").disabled = true;
+  $("library-state").textContent = `Adding ${files.length} file${files.length > 1 ? "s" : ""}. They appear once they can be searched.`;
+  try {
+    const results = await (await call("/api/documents", { method: "POST", body })).json();
+    const failed = results.filter((r) => r.error);
+    $("library-state").textContent = failed.length ? failed.map((r) => `${r.source}: ${r.error}`).join("; ")
+      : results.length ? `Added ${results.length} file${results.length > 1 ? "s" : ""}` : "None of these file types can be read. Use Markdown, text, HTML or PDF.";
+  } catch (error) { $("library-state").textContent = error.message; }
+  $("add").disabled = false; $("files").value = "";
+  loadDocuments();
+}
+$("add").onclick = () => $("files").click();
+$("files").onchange = () => upload([...$("files").files]);
+const library = $("library");
+library.ondragover = (event) => { event.preventDefault(); library.classList.add("dropping"); };
+library.ondragleave = () => library.classList.remove("dropping");
+library.ondrop = (event) => { event.preventDefault(); library.classList.remove("dropping"); upload([...event.dataTransfer.files]); };
+$("key").onsubmit = (event) => { event.preventDefault(); key = $("key-input").value.trim(); sessionStorage.setItem("key", key); $("key").hidden = true; problem(); $("library-state").textContent = ""; loadDocuments(); };
+loadDocuments();
+$("question").focus();
+</script>
+</html>

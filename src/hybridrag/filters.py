@@ -41,13 +41,17 @@ def normalize(filter: Mapping[str, Any] | None, fields: Sequence[str]) -> list[d
             raise FilterError(f"the filter on '{key}' is empty")
         for op, operand in tests.items():
             if op not in OPERATORS:
-                raise FilterError(f"{op} is not supported in filters (use {', '.join(sorted(OPERATORS))})")
+                raise FilterError(
+                    f"{op} is not supported in filters (use {', '.join(sorted(OPERATORS))})"
+                )
             many = op in ("$in", "$nin")
             if many and (not isinstance(operand, list | tuple) or not operand):
                 raise FilterError(f"{op} on '{key}' needs a non-empty list")
             for item in operand if many else [operand]:
                 if not isinstance(item, Scalar):
-                    raise FilterError(f"'{key}' can only be compared with text, numbers, dates or booleans")
+                    raise FilterError(
+                        f"'{key}' can only be compared with text, numbers, dates or booleans"
+                    )
                 if op in RANGE and isinstance(item, bool | str):
                     raise FilterError(f"{op} on '{key}' needs a number or a date")
             conditions.append({"op": op, "field": key, "value": list(operand) if many else operand})
@@ -70,7 +74,9 @@ def to_search(conditions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     compiled = []
     for c in conditions:
         if c["op"] == "$and":
-            compiled.append({"compound": {"filter": [x for b in c["branches"] for x in to_search(b)]}})
+            compiled.append(
+                {"compound": {"filter": [x for b in c["branches"] for x in to_search(b)]}}
+            )
         elif c["op"] == "$or":
             should = [{"compound": {"filter": to_search(branch)}} for branch in c["branches"]]
             compiled.append({"compound": {"should": should, "minimumShouldMatch": 1}})

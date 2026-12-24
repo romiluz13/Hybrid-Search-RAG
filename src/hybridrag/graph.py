@@ -29,7 +29,11 @@ SCHEMA = {
             "type": "array",
             "items": {
                 "type": "object",
-                "properties": {"source": {"type": "string"}, "relation": {"type": "string"}, "target": {"type": "string"}},
+                "properties": {
+                    "source": {"type": "string"},
+                    "relation": {"type": "string"},
+                    "target": {"type": "string"},
+                },
                 "required": ["source", "relation", "target"],
                 "additionalProperties": False,
             },
@@ -53,22 +57,32 @@ def extractor(llm: LLM, concurrency: int = 4) -> Any:
             found = (await llm.extract(SYSTEM, chunk.text, SCHEMA)).get("relations", [])
         rows = {}
         for r in found:
-            source, relation, target = (str(r.get(f, "")).strip() for f in ("source", "relation", "target"))
+            source, relation, target = (
+                str(r.get(f, "")).strip() for f in ("source", "relation", "target")
+            )
             if key(source) and key(target) and relation and key(source) != key(target):
                 row_id = digest(chunk_id, key(source), relation, key(target))
                 rows[row_id] = {
-                    "_id": row_id, "chunk_id": chunk_id, "keys": [key(source), key(target)],
-                    "source": source, "relation": relation, "target": target,
+                    "_id": row_id,
+                    "chunk_id": chunk_id,
+                    "keys": [key(source), key(target)],
+                    "source": source,
+                    "relation": relation,
+                    "target": target,
                 }
         return list(rows.values())
 
     async def extract(chunks: list[tuple[str, Chunk]]) -> list[dict[str, Any]]:
-        return [row for rows in await asyncio.gather(*(one(i, c) for i, c in chunks)) for row in rows]
+        return [
+            row for rows in await asyncio.gather(*(one(i, c) for i, c in chunks)) for row in rows
+        ]
 
     return extract
 
 
-def _walk(start: Any, depth: int, visible: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+def _walk(
+    start: Any, depth: int, visible: list[dict[str, Any]], limit: int
+) -> list[dict[str, Any]]:
     return [
         {
             "$graphLookup": {
@@ -94,7 +108,12 @@ def _allowed(workspace: str, conditions: list[dict[str, Any]]) -> list[dict[str,
 
 
 async def related_chunks(
-    store: Store, workspace: str, conditions: list[dict[str, Any]], seeds: list[str], depth: int = 2, limit: int = 50
+    store: Store,
+    workspace: str,
+    conditions: list[dict[str, Any]],
+    seeds: list[str],
+    depth: int = 2,
+    limit: int = 50,
 ) -> list[dict[str, Any]]:
     """Chunks connected to the seed chunks through shared names, closest and best connected first."""
     allowed = _allowed(workspace, conditions)
@@ -104,7 +123,12 @@ async def related_chunks(
         {"$unwind": "$keys"},
         {"$group": {"_id": None, "names": {"$addToSet": "$keys"}}},
         *_walk("$names", depth, allowed, 2000),
-        {"$group": {"_id": "$chunk_id", "weight": {"$sum": {"$divide": [1, {"$add": [1, "$hops"]}]}}}},
+        {
+            "$group": {
+                "_id": "$chunk_id",
+                "weight": {"$sum": {"$divide": [1, {"$add": [1, "$hops"]}]}},
+            }
+        },
         {"$sort": {"weight": -1, "_id": 1}},
         {"$limit": limit},
     ]
@@ -115,7 +139,12 @@ async def related_chunks(
 
 
 async def neighbors(
-    store: Store, workspace: str, conditions: list[dict[str, Any]], name: str, depth: int, limit: int
+    store: Store,
+    workspace: str,
+    conditions: list[dict[str, Any]],
+    name: str,
+    depth: int,
+    limit: int,
 ) -> list[dict[str, Any]]:
     """The relations around a name. A name the caller may not see looks exactly like an unknown one."""
     allowed = _allowed(workspace, conditions)
@@ -124,8 +153,11 @@ async def neighbors(
         *_walk("$name", depth, allowed, limit),
         {
             "$lookup": {
-                "from": "chunks", "localField": "chunk_id", "foreignField": "_id",
-                "pipeline": [*search.visible(workspace, conditions), {"$project": {"_id": 1}}], "as": "chunk",
+                "from": "chunks",
+                "localField": "chunk_id",
+                "foreignField": "_id",
+                "pipeline": [*search.visible(workspace, conditions), {"$project": {"_id": 1}}],
+                "as": "chunk",
             }
         },
         {"$match": {"chunk": {"$ne": []}}},
@@ -139,7 +171,9 @@ def fuse(first: list[dict[str, Any]], second: list[dict[str, Any]]) -> list[dict
     merged: dict[str, dict[str, Any]] = {}
     for name, rows in (("hybrid", first), ("graph", second)):
         for rank, row in enumerate(rows, 1):
-            entry = merged.setdefault(row["_id"], {**row, "score": 0.0, "ranks": row.get("ranks", {})})
+            entry = merged.setdefault(
+                row["_id"], {**row, "score": 0.0, "ranks": row.get("ranks", {})}
+            )
             entry["score"] += 1 / (60 + rank)
             if name == "graph":
                 entry["ranks"] = {**entry["ranks"], "graph": rank}

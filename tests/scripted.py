@@ -9,7 +9,11 @@ from hybridrag.llm import ToolCall
 class ScriptedLLM:
     """`turns` holds texts and lists of (tool, arguments); `relations` maps a phrase to its relations."""
 
-    def __init__(self, *turns: str | list[tuple[str, dict[str, Any]]], relations: dict[str, list[tuple[str, str, str]]] | None = None):
+    def __init__(
+        self,
+        *turns: str | list[tuple[str, dict[str, Any]]],
+        relations: dict[str, list[tuple[str, str, str]]] | None = None,
+    ):
         self.turns = list(turns)
         self.relations = relations or {}
         self.seen: list[Any] = []
@@ -44,4 +48,8 @@ class ScriptedLLM:
     async def extract(self, system: str, text: str, schema: dict[str, Any]) -> dict[str, Any]:
         self.extracted.append(text)
         found = [r for phrase, rows in self.relations.items() if phrase in text for r in rows]
-        return {"relations": [dict(zip(("source", "relation", "target"), r, strict=True)) for r in found]}
+        return {
+            "relations": [
+                dict(zip(("source", "relation", "target"), r, strict=True)) for r in found
+            ]
+        }

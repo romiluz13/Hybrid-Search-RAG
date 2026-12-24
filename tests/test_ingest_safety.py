@@ -40,7 +40,9 @@ async def test_an_ingest_that_dies_half_way_leaves_the_old_version_and_can_be_re
 
     assert (await rag.ingest_text(NEW, source="g")).status == "busy"
     past = datetime.now(UTC) - timedelta(seconds=1)
-    await rag.store.documents.update_many({"workspace": rag.workspace}, {"$set": {"lease_until": past}})
+    await rag.store.documents.update_many(
+        {"workspace": rag.workspace}, {"$set": {"lease_until": past}}
+    )
     assert (await rag.ingest_text(NEW, source="g")).status == "ready"
     assert await rag.store.chunks.count_documents({"workspace": rag.workspace}) == 2
 
@@ -63,13 +65,39 @@ async def test_a_failing_embedding_service_keeps_the_old_version(rag, monkeypatc
 
 
 async def test_repeated_text_in_one_document_is_kept(rag):
-    result = await rag.ingest_text("# A\n\nSame words.\n\n# B\n\nOther.\n\n# A\n\nSame words.", source="r")
+    result = await rag.ingest_text(
+        "# A\n\nSame words.\n\n# B\n\nOther.\n\n# A\n\nSame words.", source="r"
+    )
     assert result.chunks == 3
 
 
 async def test_moving_a_document_to_another_tenant_hides_it_at_once(rag):
     await rag.ingest_text("Payroll figures.", source="p", metadata={"tenant": "a"})
     assert await rag.scoped(tenant="a").search("payroll")
-    await rag.store.documents.update_many({"workspace": rag.workspace}, {"$set": {"metadata.tenant": "b"}})
-    await rag.store.chunks.update_many({"workspace": rag.workspace}, {"$set": {"metadata.tenant": "b"}})
+    await rag.store.documents.update_many(
+        {"workspace": rag.workspace}, {"$set": {"metadata.tenant": "b"}}
+    )
+    await rag.store.chunks.update_many(
+        {"workspace": rag.workspace}, {"$set": {"metadata.tenant": "b"}}
+    )
     assert await rag.scoped(tenant="a").search("payroll") == []
+
+
+async def test_repair_cleans_up_after_a_dead_process(rag):
+    await rag.ingest_text(OLD, source="g")
+    await rag.ingest_text("Doomed text.", source="orphan")
+    ingest = asyncio.create_task(rag.ingest_text(NEW, source="g"))
+    while await rag.store.chunks.count_documents({"workspace": rag.workspace}) < 4:
+        await asyncio.sleep(0.01)
+    ingest.cancel()
+    await asyncio.gather(ingest, return_exceptions=True)
+    await rag.store.documents.delete_one({"workspace": rag.workspace, "source": "orphan"})
+    assert await rag.repair() == 1
+    past = datetime.now(UTC) - timedelta(seconds=1)
+    await rag.store.documents.update_many(
+        {"workspace": rag.workspace}, {"$set": {"lease_until": past}}
+    )
+    assert await rag.repair() == 1
+    assert await rag.repair() == 0
+    assert await rag.store.chunks.count_documents({"workspace": rag.workspace}) == 2
+    assert "five" in await texts(rag, "costs coins")

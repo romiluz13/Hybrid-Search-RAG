@@ -1,11 +1,14 @@
 import asyncio
 
 import pytest
+
 from hybridrag import FilterError
 
 
 async def test_an_ingested_text_can_be_found_with_its_source(rag):
-    result = await rag.ingest_text("The Zephyr pump must be primed for 40 seconds.", source="pump.md")
+    result = await rag.ingest_text(
+        "The Zephyr pump must be primed for 40 seconds.", source="pump.md"
+    )
     assert result.status == "ready"
     hits = await rag.search("prime the Zephyr pump")
     assert hits[0].source == "pump.md"
@@ -36,11 +39,24 @@ async def test_a_deleted_document_is_gone_and_can_come_back(rag):
 
 @pytest.mark.parametrize("mode", ["vector", "text", "hybrid"])
 async def test_filters_apply_in_every_mode(rag, mode):
-    await rag.ingest_text("Annual report on widgets", source="old", metadata={"year": 2019, "category": "report"})
-    await rag.ingest_text("Annual report on widgets again", source="new", metadata={"year": 2026, "category": "report"})
-    await rag.ingest_text("Annual report on widgets memo", source="memo", metadata={"year": 2026, "category": "memo"})
+    await rag.ingest_text(
+        "Annual report on widgets", source="old", metadata={"year": 2019, "category": "report"}
+    )
+    await rag.ingest_text(
+        "Annual report on widgets again",
+        source="new",
+        metadata={"year": 2026, "category": "report"},
+    )
+    await rag.ingest_text(
+        "Annual report on widgets memo", source="memo", metadata={"year": 2026, "category": "memo"}
+    )
+
     async def sources(filter):
-        return {hit.source for hit in await rag.search("annual widgets report", mode=mode, filter=filter)}
+        return {
+            hit.source
+            for hit in await rag.search("annual widgets report", mode=mode, filter=filter)
+        }
+
     assert await sources({"year": {"$gte": 2020}}) == {"new", "memo"}
     assert await sources({"year": 2026, "category": "report"}) == {"new"}
     assert await sources({"category": {"$in": ["memo"]}}) == {"memo"}
@@ -86,8 +102,12 @@ async def test_concurrent_ingests_of_one_source_leave_one_version(rag):
 
 
 async def test_ingesting_a_folder_reports_each_file(rag, tmp_path):
-    (tmp_path / "a.md").write_text("# Pumps\n\nPrime first.\n\n## Safety\n\nWear gloves near the impeller.")
-    (tmp_path / "b.html").write_text("<html><script>evil()</script><body><p>Invoices are due monthly.</p></body></html>")
+    (tmp_path / "a.md").write_text(
+        "# Pumps\n\nPrime first.\n\n## Safety\n\nWear gloves near the impeller."
+    )
+    (tmp_path / "b.html").write_text(
+        "<html><script>evil()</script><body><p>Invoices are due monthly.</p></body></html>"
+    )
     (tmp_path / "c.bin").write_bytes(b"\x00\x01\x02")
     results = {r.source: r for r in await rag.ingest(tmp_path)}
     assert results["a.md"].status == results["b.html"].status == "ready"

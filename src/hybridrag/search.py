@@ -10,7 +10,12 @@ from .types import Fusion
 
 
 def vector_stage(
-    store: Store, text: str, vector: list[float] | None, workspace: str, conditions: list[dict[str, Any]], limit: int
+    store: Store,
+    text: str,
+    vector: list[float] | None,
+    workspace: str,
+    conditions: list[dict[str, Any]],
+    limit: int,
 ) -> dict[str, Any]:
     return {
         "$vectorSearch": {
@@ -23,14 +28,19 @@ def vector_stage(
     }
 
 
-def text_stages(text: str, workspace: str, conditions: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+def text_stages(
+    text: str, workspace: str, conditions: list[dict[str, Any]], limit: int
+) -> list[dict[str, Any]]:
     return [
         {
             "$search": {
                 "index": TEXT_INDEX,
                 "compound": {
                     "must": [{"text": {"query": text, "path": "text"}}],
-                    "filter": [{"equals": {"path": "workspace", "value": workspace}}, *filters.to_search(conditions)],
+                    "filter": [
+                        {"equals": {"path": "workspace", "value": workspace}},
+                        *filters.to_search(conditions),
+                    ],
                 },
             }
         },
@@ -38,7 +48,9 @@ def text_stages(text: str, workspace: str, conditions: list[dict[str, Any]], lim
     ]
 
 
-def fuse(vector: dict[str, Any], text: list[dict[str, Any]], fusion: Fusion, weight: float, limit: int) -> list[dict[str, Any]]:
+def fuse(
+    vector: dict[str, Any], text: list[dict[str, Any]], fusion: Fusion, weight: float, limit: int
+) -> list[dict[str, Any]]:
     """Let MongoDB run both searches and merge them."""
     pipelines = {"vector": [vector], "text": text}
     if fusion == "rank":
@@ -56,12 +68,21 @@ def fuse(vector: dict[str, Any], text: list[dict[str, Any]], fusion: Fusion, wei
                 "input": {"pipelines": pipelines, "normalization": "sigmoid"},
                 "combination": {
                     "method": "expression",
-                    "expression": {"$add": [{"$multiply": ["$$vector", weight]}, {"$multiply": ["$$text", 1 - weight]}]},
+                    "expression": {
+                        "$add": [
+                            {"$multiply": ["$$vector", weight]},
+                            {"$multiply": ["$$text", 1 - weight]},
+                        ]
+                    },
                 },
                 "scoreDetails": True,
             }
         }
-    return [stage, {"$limit": limit}, {"$addFields": {"score": {"$meta": "score"}, "details": {"$meta": "scoreDetails"}}}]
+    return [
+        stage,
+        {"$limit": limit},
+        {"$addFields": {"score": {"$meta": "score"}, "details": {"$meta": "scoreDetails"}}},
+    ]
 
 
 def visible(workspace: str, conditions: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -89,6 +110,13 @@ def visible(workspace: str, conditions: list[dict[str, Any]]) -> list[dict[str, 
 def native_rerank(text: str, model: str, limit: int) -> list[dict[str, Any]]:
     """MongoDB's own $rerank stage: Atlas only, MongoDB 9.0 or later, enabled in the project settings."""
     return [
-        {"$rerank": {"query": {"text": text}, "path": "text", "numDocsToRerank": limit, "model": model}},
+        {
+            "$rerank": {
+                "query": {"text": text},
+                "path": "text",
+                "numDocsToRerank": limit,
+                "model": model,
+            }
+        },
         {"$addFields": {"score": {"$meta": "score"}}},
     ]

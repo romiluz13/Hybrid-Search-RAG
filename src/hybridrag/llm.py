@@ -51,7 +51,11 @@ class LLM(Protocol):
 
 def connect(settings: Settings) -> LLM:
     provider = settings.llm_provider or (
-        "anthropic" if settings.anthropic_api_key else "openai" if settings.openai_api_key or settings.openai_base_url else None
+        "anthropic"
+        if settings.anthropic_api_key
+        else "openai"
+        if settings.openai_api_key or settings.openai_base_url
+        else None
     )
     if provider == "anthropic":
         return Claude(settings)
@@ -80,9 +84,16 @@ class Claude:
     def __init__(self, settings: Settings):
         from anthropic import AsyncAnthropic
 
-        self.client = AsyncAnthropic(api_key=_secret(settings.anthropic_api_key), base_url=settings.anthropic_base_url)
-        self.options: dict[str, Any] = {"model": settings.llm_model or "claude-sonnet-5-6", "max_tokens": MAX_TOKENS}
-        if self.options["model"].startswith(("claude-opus-5", "claude-sonnet-5-", "claude-fable-5")):
+        self.client = AsyncAnthropic(
+            api_key=_secret(settings.anthropic_api_key), base_url=settings.anthropic_base_url
+        )
+        self.options: dict[str, Any] = {
+            "model": settings.llm_model or "claude-sonnet-5-6",
+            "max_tokens": MAX_TOKENS,
+        }
+        if self.options["model"].startswith(
+            ("claude-opus-5", "claude-sonnet-5-", "claude-fable-5")
+        ):
             # If a safety classifier declines a request, the API retries it on another Claude model.
             self.options |= {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 
@@ -91,20 +102,26 @@ class Claude:
 
     async def extract(self, system: str, text: str, schema: dict[str, Any]) -> dict[str, Any]:
         async with self.client.beta.messages.stream(
-            **self.options, system=system, messages=[{"role": "user", "content": text}],
+            **self.options,
+            system=system,
+            messages=[{"role": "user", "content": text}],
             output_config={"format": {"type": "json_schema", "schema": schema}},
         ) as stream:
             message = await stream.get_final_message()
         if message.stop_reason != "end_turn":
             raise HybridRAGError(f"the model stopped early: {message.stop_reason}")
-        return _parse("".join(b.text for b in message.content if b.type == "text"), message.stop_reason)
+        return _parse(
+            "".join(b.text for b in message.content if b.type == "text"), message.stop_reason
+        )
 
 
 class _ClaudeChat:
     def __init__(self, llm: Claude, system: str, tools: Sequence[Tool]):
         self.llm, self.system, self.text, self.calls = llm, system, "", []
         self.messages: list[Any] = []
-        self.tools = [{"name": t.name, "description": t.description, "input_schema": t.schema} for t in tools]
+        self.tools = [
+            {"name": t.name, "description": t.description, "input_schema": t.schema} for t in tools
+        ]
 
     def user(self, text: str) -> None:
         self.messages.append({"role": "user", "content": text})
@@ -114,7 +131,12 @@ class _ClaudeChat:
 
     def results(self, outputs: list[tuple[ToolCall, str]]) -> None:
         self.messages.append(
-            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": c.id, "content": o} for c, o in outputs]}
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": c.id, "content": o} for c, o in outputs
+                ],
+            }
         )
 
     async def turn(self, tools: bool = True) -> AsyncIterator[str]:
@@ -122,7 +144,11 @@ class _ClaudeChat:
         if self.tools:
             extra = {"tools": self.tools, "tool_choice": {"type": "auto" if tools else "none"}}
         async with self.llm.client.beta.messages.stream(
-            **self.llm.options, **extra, system=self.system, messages=self.messages, cache_control={"type": "ephemeral"}
+            **self.llm.options,
+            **extra,
+            system=self.system,
+            messages=self.messages,
+            cache_control={"type": "ephemeral"},
         ) as stream:
             async for text in stream.text_stream:
                 yield text
@@ -132,14 +158,19 @@ class _ClaudeChat:
         # The full content goes back unchanged: thinking blocks are only valid that way.
         self.messages.append({"role": "assistant", "content": message.content})
         self.text = "".join(b.text for b in message.content if b.type == "text")
-        self.calls = [ToolCall(b.id, b.name, dict(b.input)) for b in message.content if b.type == "tool_use"]
+        self.calls = [
+            ToolCall(b.id, b.name, dict(b.input)) for b in message.content if b.type == "tool_use"
+        ]
 
 
 class OpenAICompatible:
     def __init__(self, settings: Settings):
         from openai import AsyncOpenAI
 
-        self.client = AsyncOpenAI(api_key=_secret(settings.openai_api_key) or "not-needed", base_url=settings.openai_base_url)
+        self.client = AsyncOpenAI(
+            api_key=_secret(settings.openai_api_key) or "not-needed",
+            base_url=settings.openai_base_url,
+        )
         self.options: dict[str, Any] = {"model": settings.llm_model}
         if settings.llm_reasoning_effort:
             self.options["reasoning_effort"] = settings.llm_reasoning_effort
@@ -149,9 +180,13 @@ class OpenAICompatible:
 
     async def extract(self, system: str, text: str, schema: dict[str, Any]) -> dict[str, Any]:
         response = await self.client.chat.completions.create(
-            **self.options, max_completion_tokens=MAX_TOKENS,
+            **self.options,
+            max_completion_tokens=MAX_TOKENS,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": text}],
-            response_format={"type": "json_schema", "json_schema": {"name": "result", "strict": True, "schema": schema}},
+            response_format={
+                "type": "json_schema",
+                "json_schema": {"name": "result", "strict": True, "schema": schema},
+            },
         )
         choice = response.choices[0]
         return _parse(choice.message.content or "", choice.finish_reason)
@@ -162,7 +197,11 @@ class _OpenAIChat:
         self.llm, self.text, self.calls = llm, "", []
         self.messages: list[Any] = [{"role": "system", "content": system}]
         self.tools = [
-            {"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}} for t in tools
+            {
+                "type": "function",
+                "function": {"name": t.name, "description": t.description, "parameters": t.schema},
+            }
+            for t in tools
         ]
 
     def user(self, text: str) -> None:
@@ -175,11 +214,17 @@ class _OpenAIChat:
         self.messages += [{"role": "tool", "tool_call_id": c.id, "content": o} for c, o in outputs]
 
     async def turn(self, tools: bool = True) -> AsyncIterator[str]:
-        extra: dict[str, Any] = {"tools": self.tools, "tool_choice": "auto" if tools else "none"} if self.tools else {}
+        extra: dict[str, Any] = (
+            {"tools": self.tools, "tool_choice": "auto" if tools else "none"} if self.tools else {}
+        )
         text, reason = "", None
         partial: dict[int, dict[str, str]] = {}
         stream = await self.llm.client.chat.completions.create(
-            **self.llm.options, **extra, max_completion_tokens=MAX_TOKENS, messages=self.messages, stream=True
+            **self.llm.options,
+            **extra,
+            max_completion_tokens=MAX_TOKENS,
+            messages=self.messages,
+            stream=True,
         )
         async for chunk in stream:
             if not chunk.choices:
@@ -201,7 +246,11 @@ class _OpenAIChat:
         message: dict[str, Any] = {"role": "assistant", "content": text}
         if partial:
             message["tool_calls"] = [
-                {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
+                {
+                    "id": c["id"],
+                    "type": "function",
+                    "function": {"name": c["name"], "arguments": c["arguments"] or "{}"},
+                }
                 for c in partial.values()
             ]
             for c in partial.values():
@@ -209,5 +258,7 @@ class _OpenAIChat:
                     arguments = json.loads(c["arguments"] or "{}")
                 except json.JSONDecodeError:
                     arguments = {}
-                self.calls.append(ToolCall(c["id"], c["name"], arguments if isinstance(arguments, dict) else {}))
+                self.calls.append(
+                    ToolCall(c["id"], c["name"], arguments if isinstance(arguments, dict) else {})
+                )
         self.messages.append(message)

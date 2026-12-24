@@ -24,17 +24,42 @@ NOTHING = "I found nothing about this in the knowledge base."
 
 _CITATION = re.compile(r"\s*\[(\d+(?:\s*,\s*\d+)*)\]")
 
-_QUERY = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"], "additionalProperties": False}
+_QUERY = {
+    "type": "object",
+    "properties": {"query": {"type": "string"}},
+    "required": ["query"],
+    "additionalProperties": False,
+}
 TOOLS = [
-    Tool("search", "Search the knowledge base by meaning and by words. Returns numbered sources.", _QUERY),
-    Tool("text_search", "Search for exact words, such as error codes, names and identifiers. Returns numbered sources.", _QUERY),
     Tool(
-        "read_chunk", "Read a numbered source together with the text just before and after it.",
-        {"type": "object", "properties": {"number": {"type": "integer"}}, "required": ["number"], "additionalProperties": False},
+        "search",
+        "Search the knowledge base by meaning and by words. Returns numbered sources.",
+        _QUERY,
     ),
     Tool(
-        "graph_neighbors", "List known relations of a named person, system, team or concept.",
-        {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"], "additionalProperties": False},
+        "text_search",
+        "Search for exact words, such as error codes, names and identifiers. Returns numbered sources.",
+        _QUERY,
+    ),
+    Tool(
+        "read_chunk",
+        "Read a numbered source together with the text just before and after it.",
+        {
+            "type": "object",
+            "properties": {"number": {"type": "integer"}},
+            "required": ["number"],
+            "additionalProperties": False,
+        },
+    ),
+    Tool(
+        "graph_neighbors",
+        "List known relations of a named person, system, team or concept.",
+        {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+            "additionalProperties": False,
+        },
     ),
 ]
 
@@ -53,7 +78,9 @@ class Sources:
                 self._numbers[hit.chunk_id] = len(self.items) + 1
                 self.items.append(Source(**hit.model_dump(), number=len(self.items) + 1))
             number = self._numbers[hit.chunk_id]
-            shown.append(f'<source number="{number}" name={json.dumps(hit.source)}>\n{hit.text}\n</source>')
+            shown.append(
+                f'<source number="{number}" name={json.dumps(hit.source)}>\n{hit.text}\n</source>'
+            )
         return "\n".join(shown) or "No results."
 
     def check(self, text: str, steps: list[dict[str, Any]] | None = None) -> Answer:
@@ -71,7 +98,11 @@ class Sources:
 
         cleaned = _CITATION.sub(fix, text).strip()
         return Answer(
-            text=cleaned, sources=self.items, citations=sorted(good), removed_citations=sorted(bad), steps=steps or []
+            text=cleaned,
+            sources=self.items,
+            citations=sorted(good),
+            removed_citations=sorted(bad),
+            steps=steps or [],
         )
 
 
@@ -94,7 +125,9 @@ async def stream(
         chat = rag.llm.chat(ANSWER)
         for message in past:
             (chat.user if message["role"] == "user" else chat.assistant)(message["text"])
-        chat.user(f"<sources>\n{found}\n</sources>\n\n{await _context(rag, question, user)}Question: {question}")
+        chat.user(
+            f"<sources>\n{found}\n</sources>\n\n{await _context(rag, question, user)}Question: {question}"
+        )
         async for text in chat.turn():
             yield text
         answer = sources.check(chat.text)
@@ -106,7 +139,9 @@ async def stream(
     yield answer
 
 
-async def agent(rag: HybridRAG, question: str, session: str | None, user: str | None, max_steps: int) -> AsyncIterator[str | Answer]:
+async def agent(
+    rag: HybridRAG, question: str, session: str | None, user: str | None, max_steps: int
+) -> AsyncIterator[str | Answer]:
     sources, steps = Sources(), []
     chat = rag.llm.chat(AGENT, TOOLS)
     for message in await rag.history(session, limit=10) if session else []:
@@ -120,7 +155,13 @@ async def agent(rag: HybridRAG, question: str, session: str | None, user: str | 
         outputs = []
         for call in chat.calls:
             output = await _run(rag, sources, call)
-            steps.append({"tool": call.name, "arguments": call.arguments, "error": output if output.startswith("Error") else None})
+            steps.append(
+                {
+                    "tool": call.name,
+                    "arguments": call.arguments,
+                    "error": output if output.startswith("Error") else None,
+                }
+            )
             outputs.append((call, output))
         chat.results(outputs)
     answer = sources.check(chat.text, steps)
@@ -144,7 +185,10 @@ async def _run(rag: HybridRAG, sources: Sources, call: ToolCall) -> str:
                 return sources.add(await rag.read(sources.items[number - 1].chunk_id))
             case "graph_neighbors":
                 found = await rag.neighbors(str(call.arguments["name"]), depth=1, limit=30)
-                return "\n".join(f"{n.source} {n.relation} {n.target}" for n in found) or "No known relations."
+                return (
+                    "\n".join(f"{n.source} {n.relation} {n.target}" for n in found)
+                    or "No known relations."
+                )
         return f"Error: there is no tool named {call.name}"
     except KeyError as error:
         return f"Error: the argument {error} is missing"

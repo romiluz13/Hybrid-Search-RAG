@@ -7,6 +7,7 @@ import re
 import uuid
 
 import pytest
+
 from hybridrag import HybridRAG, Settings
 
 URI = os.environ.get("HYBRIDRAG_TEST_URI", "mongodb://127.0.0.1:27018/?directConnection=true")

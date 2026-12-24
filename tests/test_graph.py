@@ -11,8 +11,12 @@ FACTS = {
 async def build(rag, **metadata):
     rag = rag.with_llm(ScriptedLLM(relations=FACTS))
     await rag.ingest_text("Orion depends on Lyra.", source="orion", metadata=metadata, graph=True)
-    await rag.ingest_text("Lyra is maintained by Team Falcon.", source="lyra", metadata=metadata, graph=True)
-    await rag.ingest_text("Team Falcon sits in Haifa.", source="falcon", metadata=metadata, graph=True)
+    await rag.ingest_text(
+        "Lyra is maintained by Team Falcon.", source="lyra", metadata=metadata, graph=True
+    )
+    await rag.ingest_text(
+        "Team Falcon sits in Haifa.", source="falcon", metadata=metadata, graph=True
+    )
     return rag
 
 
@@ -20,7 +24,7 @@ async def test_graph_search_reaches_a_passage_that_shares_no_words_with_the_ques
     rag = await build(rag)
     await rag.ingest_text("Unrelated gardening advice.", source="garden")
     hits = await rag.search("Orion", mode="graph", k=3)
-    assert [h.source for h in hits][0] == "orion"
+    assert hits[0].source == "orion"
     assert {"orion", "lyra", "falcon"} == {h.source for h in hits}
     assert next(h for h in hits if h.source == "lyra").ranks["graph"]
 
@@ -33,7 +37,10 @@ async def test_neighbors_lists_the_relations_of_a_name_and_where_they_were_found
 
 
 async def test_the_graph_never_crosses_a_scope(rag):
-    a, b = await build(rag.scoped(tenant="a")), rag.scoped(tenant="b").with_llm(ScriptedLLM(relations=FACTS))
+    a, b = (
+        await build(rag.scoped(tenant="a")),
+        rag.scoped(tenant="b").with_llm(ScriptedLLM(relations=FACTS)),
+    )
     await b.ingest_text("Orion depends on Lyra.", source="orion", graph=True)
     assert {h.source for h in await b.search("Orion", mode="graph")} == {"orion"}
     assert len(await b.neighbors("Lyra", depth=2)) == 1
@@ -59,10 +66,17 @@ async def test_only_new_chunks_are_sent_to_the_model(rag):
 
 
 async def test_a_name_with_thousands_of_relations_stays_bounded(rag):
-    await rag.with_llm(ScriptedLLM(relations=FACTS)).ingest_text("Orion depends on Lyra.", source="orion", graph=True)
+    await rag.with_llm(ScriptedLLM(relations=FACTS)).ingest_text(
+        "Orion depends on Lyra.", source="orion", graph=True
+    )
     row = await rag.store.relations.find_one({"workspace": rag.workspace})
     row.pop("_id")
-    await rag.store.relations.insert_many([{**row, "_id": f"{rag.workspace}{i}", "keys": ["orion", f"n{i}"], "target": f"N{i}"} for i in range(10_000)])
+    await rag.store.relations.insert_many(
+        [
+            {**row, "_id": f"{rag.workspace}{i}", "keys": ["orion", f"n{i}"], "target": f"N{i}"}
+            for i in range(10_000)
+        ]
+    )
     assert len(await rag.neighbors("Orion", limit=25)) == 25
     assert (await rag.search("Orion", mode="graph"))[0].source == "orion"
 
@@ -72,7 +86,9 @@ async def test_a_failing_model_reports_the_document_and_keeps_the_rest(rag):
         async def extract(self, system, text, schema):
             raise RuntimeError("model is down")
 
-    result = await rag.with_llm(Broken()).ingest_text("Orion depends on Lyra.", source="o", graph=True)
+    result = await rag.with_llm(Broken()).ingest_text(
+        "Orion depends on Lyra.", source="o", graph=True
+    )
     assert result.status == "failed" and "model is down" in result.error
     with pytest.raises(Exception, match="LLM"):
         await rag.ingest_text("x", source="x", graph=True)

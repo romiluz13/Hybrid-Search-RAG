@@ -73,3 +73,6 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "C4", "SIM", "RUF"]
 ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["hybridrag"]

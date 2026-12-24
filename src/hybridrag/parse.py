@@ -27,7 +27,9 @@ class _Html(HTMLParser):
     """Keeps readable text and turns headings into Markdown headings."""
 
     SKIP = frozenset({"script", "style", "template", "noscript", "svg"})
-    BLOCK = frozenset({"p", "div", "li", "tr", "br", "section", "article", "table", "ul", "ol", "pre"})
+    BLOCK = frozenset(
+        {"p", "div", "li", "tr", "br", "section", "article", "table", "ul", "ol", "pre"}
+    )
 
     def __init__(self) -> None:
         super().__init__()
@@ -67,14 +69,18 @@ def read(path: Path) -> str:
             from docling.document_converter import DocumentConverter
         except ImportError:
             if suffix in OFFICE:
-                raise ConfigError(f'{suffix} files need Docling: pip install "mongodb-hybridrag[docling]"') from None
+                raise ConfigError(
+                    f'{suffix} files need Docling: pip install "mongodb-hybridrag[docling]"'
+                ) from None
         else:
             return DocumentConverter().convert(path).document.export_to_markdown()
         from pypdf import PdfReader
 
         text = "\n\n".join(page.extract_text() for page in PdfReader(path).pages)
         if not text.strip():
-            raise ConfigError("this PDF has no text layer (a scan?); install the docling extra to read it")
+            raise ConfigError(
+                "this PDF has no text layer (a scan?); install the docling extra to read it"
+            )
         return text
     raise ConfigError(f"{suffix or 'files without an extension'} is not supported")
 
@@ -97,7 +103,11 @@ def _pieces(text: str, limit: int) -> list[str]:
             current = ""
         current += part
     pieces.append(current)
-    return [small for piece in pieces for small in (_pieces(piece, limit) if len(piece) > limit and piece != text else [piece])]
+    return [
+        small
+        for piece in pieces
+        for small in (_pieces(piece, limit) if len(piece) > limit and piece != text else [piece])
+    ]
 
 
 def chunk(markdown: str, limit: int) -> list[Chunk]:

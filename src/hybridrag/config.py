@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     # Metadata fields you can filter on. They become part of both search indexes.
     filter_fields: str = ""
     text_analyzer: str = "lucene.english"
-    vector_weight: float = Field(default=0.8, ge=0, le=1)
+    vector_weight: float = Field(default=0.9, ge=0, le=1)
     rerank: Literal["off", "api", "native"] = "off"
     rerank_model: str = "rerank-3"
 

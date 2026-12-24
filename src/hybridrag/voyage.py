@@ -33,9 +33,13 @@ class Voyage:
 
     def __init__(self, settings: Settings):
         if settings.voyage_api_key is None:
-            raise ConfigError("VOYAGE_API_KEY is not set. Create a model API key in Atlas or at voyageai.com.")
+            raise ConfigError(
+                "VOYAGE_API_KEY is not set. Create a model API key in Atlas or at voyageai.com."
+            )
         key = settings.voyage_api_key.get_secret_value()
-        default = "https://ai.mongodb.com/v1" if key.startswith("al-") else "https://api.voyageai.com/v1"
+        default = (
+            "https://ai.mongodb.com/v1" if key.startswith("al-") else "https://api.voyageai.com/v1"
+        )
         self.model = settings.model
         self.rerank_model = settings.rerank_model
         self._http = httpx.AsyncClient(
@@ -58,7 +62,9 @@ class Voyage:
                 if response.status_code == 200:
                     return response.json()
                 if response.status_code != 429 and response.status_code < 500:
-                    raise ConfigError(f"Voyage {path} returned {response.status_code}: {response.text[:300]}")
+                    raise ConfigError(
+                        f"Voyage {path} returned {response.status_code}: {response.text[:300]}"
+                    )
             await asyncio.sleep(min(2**attempt, 20) / 2)
         raise ConfigError(f"Voyage {path} kept failing; try again later")
 
@@ -67,7 +73,11 @@ class Voyage:
             body = {"inputs": [texts], "input_type": kind, "model": self.model}
             data = (await self._post("/contextualizedembeddings", body))["data"][0]["data"]
         else:
-            data = (await self._post("/embeddings", {"input": texts, "input_type": kind, "model": self.model}))["data"]
+            data = (
+                await self._post(
+                    "/embeddings", {"input": texts, "input_type": kind, "model": self.model}
+                )
+            )["data"]
         return [item["embedding"] for item in sorted(data, key=lambda item: item["index"])]
 
     async def embed_chunks(self, chunks: list[str]) -> list[list[float]]:

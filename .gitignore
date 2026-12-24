@@ -101,7 +101,6 @@ scripts/*
 !scripts/demo.py
 
 # UV lock file (optional)
-uv.lock
 
 # Temp working directories
 .files/
