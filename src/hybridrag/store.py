@@ -1,0 +1,166 @@
+"""The MongoDB layout: collections, search indexes, and whether they are ready.
+
+documents  one per source, with the ingest that readers should see (`current_ingest_id`)
+chunks     the text that is searched, once
+relations  one row per relation found in a chunk (graph)
+memories   facts remembered for a user
+messages   conversation turns
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import time
+from typing import Any
+
+from pymongo import ASCENDING, AsyncMongoClient
+from pymongo.errors import CollectionInvalid, OperationFailure
+from pymongo.operations import SearchIndexModel
+
+from .config import Settings
+from .types import ConfigError, NotReadyError
+
+SCHEMA = 1
+TEXT_INDEX = "chunks_text"
+
+
+class Store:
+    def __init__(self, settings: Settings, dimensions: int):
+        self.settings = settings
+        self.dimensions = dimensions
+        self.client: AsyncMongoClient = AsyncMongoClient(
+            settings.mongodb_uri.get_secret_value(), appname="hybridrag", tz_aware=True, serverSelectionTimeoutMS=10_000
+        )
+        self.db = self.client[settings.mongodb_database]
+        self.documents = self.db["documents"]
+        self.chunks = self.db["chunks"]
+        self.relations = self.db["relations"]
+        self.memories = self.db["memories"]
+        self.messages = self.db["messages"]
+        self.auto = settings.embedding == "auto"
+        self.vector_index = f"chunks_vector_{settings.embedding}"
+        self.memory_index = f"memories_vector_{settings.embedding}"
+        self._ready: set[str] = set()
+
+    def vector_query(self, text: str, vector: list[float] | None) -> dict[str, Any]:
+        """The part of $vectorSearch that differs between automated and client embeddings."""
+        if self.auto:
+            return {"path": "text", "query": {"text": text}}
+        return {"path": "embedding", "queryVector": vector}
+
+    def _definitions(self) -> list[tuple[Any, str, str, dict[str, Any]]]:
+        embedded: dict[str, Any] = (
+            {"type": "autoEmbed", "modality": "text", "path": "text", "model": self.settings.model, "quantization": "scalar"}
+            if self.auto
+            else {
+                "type": "vector",
+                "path": "embedding",
+                "numDimensions": self.dimensions,
+                "similarity": "dotProduct",
+                "quantization": "scalar",
+            }
+        )
+        fields = self.settings.filterable
+        filters = [{"type": "filter", "path": p} for p in ("workspace", "ingest_ids", *(f"metadata.{f}" for f in fields))]
+        any_type = [{"type": t} for t in ("token", "number", "date", "boolean")]
+        text = {
+            "mappings": {
+                "dynamic": False,
+                "fields": {
+                    "text": {"type": "string", "analyzer": self.settings.text_analyzer},
+                    "workspace": {"type": "token"},
+                    "ingest_ids": {"type": "token"},
+                    "metadata": {"type": "document", "dynamic": False, "fields": dict.fromkeys(fields, any_type)},
+                },
+            }
+        }
+        memory = [{"type": "filter", "path": p} for p in ("id", "workspace", "scope", "user")]
+        return [
+            (self.chunks, self.vector_index, "vectorSearch", {"fields": [embedded, *filters]}),
+            (self.chunks, TEXT_INDEX, "search", text),
+            (self.memories, self.memory_index, "vectorSearch", {"fields": [embedded, *memory]}),
+        ]
+
+    async def ensure_indexes(self, timeout: float = 300) -> None:
+        """Create or update every index and wait until all of them can be queried. Safe to repeat."""
+        names = await self.db.list_collection_names()
+        if "ingested_chunks" in names or any(n.endswith("_text_chunks") for n in names):
+            raise ConfigError(
+                f"database '{self.db.name}' holds data from hybridrag 0.x. Set MONGODB_DATABASE to a new name and ingest again."
+            )
+        for name in {"documents", "chunks", "relations", "memories", "messages"} - set(names):
+            try:
+                await self.db.create_collection(name)
+            except CollectionInvalid:
+                pass  # another process created it first
+        await self.documents.create_index([("workspace", ASCENDING), ("source", ASCENDING)])
+        await self.chunks.create_index("document_id")
+        await self.relations.create_index([("workspace", ASCENDING), ("keys", ASCENDING)])
+        await self.relations.create_index("chunk_id")
+        await self.relations.create_index("document_id")
+        await self.messages.create_index([("workspace", ASCENDING), ("scope", ASCENDING), ("session", ASCENDING), ("at", ASCENDING)])
+        if self.settings.message_ttl_days:
+            await self.messages.create_index("at", expireAfterSeconds=self.settings.message_ttl_days * 86400, name="ttl")
+
+        applied = (await self.db["hybridrag_meta"].find_one({"_id": "schema"}) or {}).get("indexes", {})
+        wanted = self._definitions()
+        for collection, name, kind, definition in wanted:
+            digest = hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
+            existing = {i["name"] async for i in await self._list(collection)}
+            for old in existing - {n for c, n, _, _ in wanted if c is collection}:
+                if old.startswith(("chunks_vector_", "memories_vector_")):
+                    await collection.drop_search_index(old)
+            if name not in existing:
+                await collection.create_search_index(SearchIndexModel(name=name, type=kind, definition=definition))
+            elif applied.get(name) != digest:
+                await collection.update_search_index(name, definition)
+            await self.db["hybridrag_meta"].update_one(
+                {"_id": "schema"}, {"$set": {"version": SCHEMA, f"indexes.{name}": digest}}, upsert=True
+            )
+        deadline = time.monotonic() + timeout
+        while True:
+            states = await self.index_states()
+            if failed := [n for n, s in states.items() if s["status"] == "FAILED"]:
+                raise NotReadyError(self._explain({n: states[n] for n in failed}))
+            if all(s["queryable"] and s["status"] == "READY" for s in states.values()):
+                return
+            if time.monotonic() > deadline:
+                raise NotReadyError(f"still not ready after {timeout:.0f}s. {self._explain(states)}")
+            await asyncio.sleep(1)
+
+    async def _list(self, collection: Any) -> Any:
+        try:
+            return await collection.list_search_indexes()
+        except OperationFailure as error:
+            raise ConfigError(
+                "this MongoDB has no Search. Run `hybridrag up` for a local one, or use an Atlas cluster."
+            ) from error
+
+    async def index_states(self) -> dict[str, dict[str, Any]]:
+        states: dict[str, dict[str, Any]] = {}
+        for collection, name, _, _ in self._definitions():
+            found = [i async for i in await self._list(collection) if i["name"] == name]
+            index = found[0] if found else {}
+            states[name] = {
+                "status": index.get("status", "MISSING"),
+                "queryable": bool(index.get("queryable")),
+                "message": index.get("message"),
+            }
+        return states
+
+    @staticmethod
+    def _explain(states: dict[str, dict[str, Any]]) -> str:
+        parts = [f"{n} is {s['status']}" + (f" ({s['message']})" if s["message"] else "") for n, s in states.items()]
+        hint = "Run `hybridrag setup`." if any(s["status"] == "MISSING" for s in states.values()) else "Run `hybridrag doctor`."
+        return f"Search indexes are not ready: {'; '.join(parts)}. {hint}"
+
+    async def require(self, *names: str) -> None:
+        """Raise with the reason when an index a call depends on cannot answer. Success is remembered."""
+        if set(names) <= self._ready:
+            return
+        states = {n: s for n, s in (await self.index_states()).items() if n in names}
+        if bad := {n: s for n, s in states.items() if not s["queryable"]}:
+            raise NotReadyError(self._explain(bad))
+        self._ready.update(names)
