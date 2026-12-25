@@ -179,9 +179,14 @@ function showSources(sources, cited) {
 
 function showAnswer(answer) {
   const nodes = [];
-  const parts = answer.text.split(/\[(\d+)\]/);
+  let bold = false;
+  // Models like to write **bold**. A pair of marks turns it on and off, also around a citation.
+  const parts = answer.text.replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, "\u0001$1\u0001").split(/\[(\d+)\]/);
   parts.forEach((part, i) => {
-    if (i % 2 === 0) { nodes.push(part); return; }
+    if (i % 2 === 0) {
+      part.split("\u0001").forEach((text, n) => { if (n) bold = !bold; nodes.push(bold ? el("strong", text) : text); });
+      return;
+    }
     const cite = el("button", part, "cite"); cite.type = "button"; cite.setAttribute("aria-label", `Go to source ${part}`);
     cite.onclick = () => { const item = $(`source-${part}`); item.scrollIntoView({ block: "nearest" }); item.focus({ preventScroll: true }); };
     // A mark such as "." or ")" stays on the line of the citation it follows.

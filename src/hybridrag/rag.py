@@ -265,8 +265,11 @@ class HybridRAG:
         ):
             return await self._ingestor().run(items, extract)
 
+    def _listed(self) -> dict[str, Any]:
+        return {**self._where().mql(), "status": {"$ne": "deleting"}}
+
     async def documents(self, limit: int = 1000) -> list[Document]:
-        cursor = self.store.documents.find(self._where().mql()).sort("source", 1).limit(limit)
+        cursor = self.store.documents.find(self._listed()).sort("source", 1).limit(limit)
         found = []
         async for d in cursor:
             if not self.store.auto and d.get("embedded_by") not in (None, self.store.embedded_by):
@@ -282,7 +285,7 @@ class HybridRAG:
         if (source is None) == (id is None):
             raise ValueError("name a source or an id")
         match = {"source": source} if id is None else {"_id": id}
-        while found := await self.store.documents.find({**match, **self._where().mql()}).to_list():
+        while found := await self.store.documents.find({**match, **self._listed()}).to_list():
             if len(found) > 1:
                 raise ValueError(
                     f"{len(found)} documents are named {source}. Delete by id, or through a scoped view"
@@ -290,13 +293,8 @@ class HybridRAG:
             doc = found[0]
             if any(doc["metadata"].get(name) != value for name, value in self.scope.items()):
                 raise FilterError("this document is shared with other scopes")
-            # The document goes first: from that moment nothing of it can be found. If its metadata changed
-            # since it was read, it may belong to someone else now, so look again.
-            gone = await self.store.documents.find_one_and_delete(
-                {"_id": doc["_id"], "metadata": doc["metadata"]}
-            )
-            if gone:
-                await self._ingestor().remove(gone["stamps"])
+            # If its metadata changed since it was read, it may belong to someone else now, so look again.
+            if await self._ingestor().delete(doc):
                 return True
         return False
 

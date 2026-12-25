@@ -449,6 +449,27 @@ class Ingestor:
             },
         )
 
+    async def delete(self, doc: dict[str, Any]) -> bool:
+        """Delete a document as it was read. Returns False if its metadata has changed since.
+
+        Nothing of it can be found from the first update on. The document itself goes last, so that a later
+        ingest or `repair()` can finish the work if this process dies.
+        """
+        run = uuid.uuid4().hex
+        gone = await self.store.documents.find_one_and_update(
+            {"_id": doc["_id"], "metadata": doc["metadata"]},
+            {
+                "$set": {"run": run, "open": True, "status": "deleting"},
+                "$unset": dict.fromkeys(
+                    ("lease_until", "current_ingest_id", "pending", "fingerprint", "graph"), ""
+                ),
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if gone:
+            await self._close(run, gone)
+        return bool(gone)
+
     async def remove(self, stamps: list[str]) -> None:
         """Delete whole versions. Only call this for versions that can never be shown again."""
         if not stamps:

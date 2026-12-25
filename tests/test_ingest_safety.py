@@ -435,7 +435,7 @@ async def test_a_graph_search_never_shows_two_versions(rag, monkeypatch):
 
 async def test_a_delete_does_not_follow_a_document_to_another_tenant(rag, monkeypatch):
     await rag.ingest_text(OLD, source="g", metadata={"tenant": "a"})
-    reached, go = pause(monkeypatch, rag.store.documents, "find_one_and_delete")
+    reached, go = pause(monkeypatch, rag.store.documents, "find_one_and_update")
     delete = asyncio.create_task(rag.scoped(tenant="a").delete("g"))
     await reached.wait()
     assert (await rag.ingest_text(NEW, source="g", metadata={"tenant": "b"})).status == "ready"
@@ -447,3 +447,32 @@ async def test_a_delete_does_not_follow_a_document_to_another_tenant(rag, monkey
 async def test_a_tenant_view_cannot_repair_what_belongs_to_others(rag):
     with pytest.raises(FilterError, match="whole workspace"):
         await rag.scoped(tenant="a").repair()
+
+
+@pytest.mark.parametrize("then", ["repair", "ingest"])
+@pytest.mark.parametrize("dies_at", [("removed", "insert_one"), ("chunks", "delete_many")])
+async def test_an_interrupted_delete_hides_nothing_else_and_can_be_finished(
+    rag, monkeypatch, dies_at, then
+):
+    await rag.ingest_text(MANUAL, source="manual")
+    await rag.ingest_text(pumps(100), source="large")
+
+    async def dies(*args, **kwargs):
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(getattr(rag.store, dies_at[0]), dies_at[1], dies)
+        with pytest.raises(asyncio.CancelledError):
+            await rag.delete("large")
+    await rag.store.removed.delete_many({"workspace": rag.workspace})  # as if two minutes passed
+
+    for mode in ("vector", "text", "hybrid"):
+        assert [h.source for h in await rag.search("zephyr pump", mode=mode)] == ["manual"]
+    assert [d.source for d in await rag.documents()] == ["manual"]
+    assert not await rag.delete("large")
+    if then == "repair":
+        assert await rag.repair() == 1
+        assert await rag.store.documents.count_documents({"workspace": rag.workspace}) == 1
+    else:
+        assert (await rag.ingest_text(pumps(100), source="large")).status == "ready"
+    await healthy(rag)

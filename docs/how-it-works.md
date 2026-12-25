@@ -36,6 +36,8 @@ When MongoDB creates the embeddings, it also stores them and keeps them in step 
 
 A search first reads which versions are unfinished or were just removed, and leaves them out inside both indexes and at every step of a graph walk. Search indexes lag a moment behind the data, so without this the chunks of a removed document could take the places of others. If an ingest or delete disturbs a running search, the search runs again.
 
+A delete hides the document in one update, removes its chunks and relations, and removes the document last. If it is cut off, the next ingest of that source or `hybridrag doctor` finishes it.
+
 If the process dies between any two steps, the document says what was going on. The next ingest or `hybridrag doctor` completes the new version or removes it. The tests kill ingests before and after the switch and check this.
 
 ## Results are checked against live data
