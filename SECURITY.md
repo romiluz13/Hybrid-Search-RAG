@@ -57,5 +57,5 @@ Please include as much of the following information as possible:
 
 - Settings hold keys as secrets, so they do not show up in logs or error messages.
 - Tenant scopes are applied inside every search and again on the live data.
-- The API refuses to listen publicly without a key. The MCP server only reads unless you allow writes to one folder.
+- The API refuses to listen publicly without a key. The MCP server only reads, unless you start it with `--allow-writes`.
 - Retrieved text is given to the model as data, and the agent's tools can only read. A model can still be misled by hostile documents, so review what you ingest.

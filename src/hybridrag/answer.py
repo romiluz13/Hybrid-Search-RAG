@@ -7,7 +7,9 @@ import re
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
-from .llm import Tool, ToolCall
+from pymongo.errors import OperationFailure
+
+from .llm import Chat, Tool, ToolCall
 from .types import Answer, Hit, HybridRAGError, Source
 
 if TYPE_CHECKING:
@@ -22,7 +24,29 @@ Search first. Rephrase, search for exact terms, read around a passage or follow 
 Stop as soon as you can answer. {RULES}"""
 NOTHING = "I found nothing about this in the knowledge base."
 
-_CITATION = re.compile(r"\s*\[(\d+(?:\s*,\s*\d+)*)\]")
+# [1], [1, 2], [1-3], [Source 1], 【1】. Not a Markdown link such as [1](https://...).
+_CITATION = re.compile(
+    r"(\s*)[\[【]\s*((?:sources?\s*)?\d+(?:\s*(?:,|;|-|\u2013|and|&)\s*(?:sources?\s*)?\d+)*)\s*[\]】](?!\()",
+    re.IGNORECASE,
+)
+_CODE = re.compile(r"(```.*?(?:```|\Z)|`[^`\n]+`)", re.DOTALL)
+_TAG = re.compile(r"<(?=\s*/?\s*(?:sources?|about_the_user)\b)", re.IGNORECASE)
+
+
+def _data(text: str) -> str:
+    """Text from outside cannot open or close the tags that separate it from the question."""
+    return _TAG.sub("&lt;", text)
+
+
+def _numbers(cited: str) -> list[int]:
+    numbers: list[int] = []
+    for first, last in re.findall(
+        r"(\d+)(?:\s*[-\u2013]\s*(?:sources?\s*)?(\d+))?", cited, re.IGNORECASE
+    ):
+        low, high = int(first), int(last or first)
+        numbers += range(low, high + 1) if low <= high < low + 100 else [low, high]
+    return numbers
+
 
 _QUERY = {
     "type": "object",
@@ -79,37 +103,40 @@ class Sources:
                 self.items.append(Source(**hit.model_dump(), number=len(self.items) + 1))
             number = self._numbers[hit.chunk_id]
             shown.append(
-                f'<source number="{number}" name={json.dumps(hit.source)}>\n{hit.text}\n</source>'
+                f'<source number="{number}" name={json.dumps(_data(hit.source))}>\n{_data(hit.text)}\n</source>'
             )
         return "\n".join(shown) or "No results."
 
-    def check(self, text: str, steps: list[dict[str, Any]] | None = None) -> Answer:
-        """Keep citations that point at a real source. Remove and report the others."""
+    def check(self, chat: Chat, steps: list[dict[str, Any]] | None = None) -> Answer:
+        """Keep citations that point at a real source. Remove and report the others. Code is left alone."""
         good: set[int] = set()
         bad: set[int] = set()
 
         def fix(match: re.Match[str]) -> str:
-            numbers = [int(n) for n in match[1].split(",")]
+            numbers = _numbers(match[2])
             real = [n for n in numbers if 1 <= n <= len(self.items)]
             good.update(real)
             bad.update(set(numbers) - set(real))
-            space = match[0][: len(match[0]) - len(match[0].lstrip())]
-            return space + "".join(f"[{n}]" for n in real) if real else ""
+            return match[1] + "".join(f"[{n}]" for n in real) if real else ""
 
-        cleaned = _CITATION.sub(fix, text).strip()
+        parts = _CODE.split(chat.text)
+        text = "".join(p if i % 2 else _CITATION.sub(fix, p) for i, p in enumerate(parts)).strip()
+        if not text:
+            raise HybridRAGError("the model returned no answer; ask again or use another model")
         return Answer(
-            text=cleaned,
+            text=text,
             sources=self.items,
             citations=sorted(good),
             removed_citations=sorted(bad),
             steps=steps or [],
+            model=chat.model,
         )
 
 
 async def _context(rag: HybridRAG, question: str, user: str | None) -> str:
     if not user or not (known := await rag.recall(question, user=user, k=5)):
         return ""
-    facts = "\n".join(f"- {m.text}" for m in known)
+    facts = "\n".join(f"- {_data(m.text)}" for m in known)
     return f"<about_the_user>\n{facts}\n</about_the_user>\n\n"
 
 
@@ -130,7 +157,7 @@ async def stream(
         )
         async for text in chat.turn():
             yield text
-        answer = sources.check(chat.text)
+        answer = sources.check(chat)
     else:
         yield NOTHING
         answer = Answer(text=NOTHING)
@@ -164,7 +191,7 @@ async def agent(
             )
             outputs.append((call, output))
         chat.results(outputs)
-    answer = sources.check(chat.text, steps)
+    answer = sources.check(chat, steps)
     if session:
         await rag.save_turn(session, question, answer.text)
     yield answer
@@ -192,5 +219,5 @@ async def _run(rag: HybridRAG, sources: Sources, call: ToolCall) -> str:
         return f"Error: there is no tool named {call.name}"
     except KeyError as error:
         return f"Error: the argument {error} is missing"
-    except (ValueError, TypeError, HybridRAGError) as error:
+    except (ValueError, TypeError, HybridRAGError, OperationFailure) as error:
         return f"Error: {error}"

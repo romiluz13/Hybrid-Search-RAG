@@ -81,6 +81,16 @@ async def test_a_real_model_answers_with_a_checked_citation(base_rag, rag):
 
 
 @pytest.mark.llm
+async def test_a_real_model_runs_the_agent(rag):
+    for source, text in DOCS.items():
+        await rag.ingest_text(text, source=source)
+    rag = rag.with_llm(connect(rag.settings.model_copy(update=model_settings("openai"))))
+    answer = await rag.agent("What does error KX-4471 mean?")
+    assert answer.steps and "vpn.md" in {s.source for s in answer.sources}
+    assert "certificate" in answer.text.lower() and answer.model == MODEL
+
+
+@pytest.mark.llm
 async def test_a_real_model_builds_the_graph(rag):
     rag = rag.with_llm(connect(rag.settings.model_copy(update=model_settings("openai"))))
     result = await rag.ingest_text("The Orion service depends on Lyra.", source="orion", graph=True)

@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import re
 import time
 from typing import Any
 
@@ -23,12 +24,13 @@ from pymongo.operations import SearchIndexModel
 from .config import Settings
 from .types import ConfigError, NotReadyError
 
-SCHEMA = 1
 TEXT_INDEX = "chunks_text"
+REMEMBER_READY = 60.0
 
 
 class Store:
-    def __init__(self, settings: Settings, dimensions: int):
+    def __init__(self, settings: Settings, model: str | None = None, dimensions: int = 0):
+        """`model` names the client-side embedder. Without one, MongoDB creates the embeddings."""
         self.settings = settings
         self.dimensions = dimensions
         self.client: AsyncMongoClient = AsyncMongoClient(
@@ -43,16 +45,19 @@ class Store:
         self.relations = self.db["relations"]
         self.memories = self.db["memories"]
         self.messages = self.db["messages"]
-        self.auto = settings.embedding == "auto"
+        self.auto = model is None
+        # Each model has its own field and index definition, so vectors of two models are never compared.
+        self.embedded_by = "auto" if model is None else re.sub(r"\W", "_", f"{model}_{dimensions}")
+        self.vector_path = f"vectors.{self.embedded_by}"
         self.vector_index = f"chunks_vector_{settings.embedding}"
         self.memory_index = f"memories_vector_{settings.embedding}"
-        self._ready: set[str] = set()
+        self._ready: dict[str, float] = {}
 
     def vector_query(self, text: str, vector: list[float] | None) -> dict[str, Any]:
         """The part of $vectorSearch that differs between automated and client embeddings."""
         if self.auto:
             return {"path": "text", "query": {"text": text}}
-        return {"path": "embedding", "queryVector": vector}
+        return {"path": self.vector_path, "queryVector": vector}
 
     def _definitions(self) -> list[tuple[Any, str, str, dict[str, Any]]]:
         embedded: dict[str, Any] = (
@@ -66,7 +71,7 @@ class Store:
             if self.auto
             else {
                 "type": "vector",
-                "path": "embedding",
+                "path": self.vector_path,
                 "numDimensions": self.dimensions,
                 "similarity": "dotProduct",
                 "quantization": "scalar",
@@ -114,6 +119,9 @@ class Store:
             with contextlib.suppress(CollectionInvalid):  # another process may create it first
                 await self.db.create_collection(name)
         await self.documents.create_index([("workspace", ASCENDING), ("source", ASCENDING)])
+        await self.documents.create_index(
+            "workspace", name="unfinished", partialFilterExpression={"open": True}
+        )
         await self.chunks.create_index("document_id")
         await self.relations.create_index([("workspace", ASCENDING), ("keys", ASCENDING)])
         await self.relations.create_index("chunk_id")
@@ -126,19 +134,27 @@ class Store:
                 ("at", ASCENDING),
             ]
         )
-        if self.settings.message_ttl_days:
-            await self.messages.create_index(
-                "at", expireAfterSeconds=self.settings.message_ttl_days * 86400, name="ttl"
-            )
+        seconds = (self.settings.message_ttl_days or 0) * 86400
+        ttl = (await self.messages.index_information()).get("ttl")
+        if ttl and ttl["expireAfterSeconds"] != seconds:
+            await self.messages.drop_index("ttl")
+        if seconds:
+            await self.messages.create_index("at", expireAfterSeconds=seconds, name="ttl")
 
         applied = await self._applied()
         wanted = self._definitions()
+        states = await self.index_states()
         for collection, name, kind, definition in wanted:
             digest = self._digest(definition)
             existing = {i["name"] async for i in await self._list(collection)}
             for old in existing - {n for c, n, _, _ in wanted if c is collection}:
                 if old.startswith(("chunks_vector_", "memories_vector_")):
                     await collection.drop_search_index(old)
+            if states[name]["status"] == "FAILED":
+                await collection.drop_search_index(name)
+                while name in {i["name"] async for i in await self._list(collection)}:
+                    await asyncio.sleep(0.5)
+                existing.remove(name)
             if name not in existing:
                 await collection.create_search_index(
                     SearchIndexModel(name=name, type=kind, definition=definition)
@@ -146,8 +162,8 @@ class Store:
             elif applied.get(name) != digest:
                 await collection.update_search_index(name, definition)
             await self.db["hybridrag_meta"].update_one(
-                {"_id": "schema"},
-                {"$set": {"version": SCHEMA, f"indexes.{name}": digest}},
+                {"_id": "indexes_applied"},
+                {"$set": {f"indexes.{name}": digest}},
                 upsert=True,
             )
         deadline = time.monotonic() + timeout
@@ -168,7 +184,7 @@ class Store:
         return hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
 
     async def _applied(self) -> dict[str, str]:
-        return (await self.db["hybridrag_meta"].find_one({"_id": "schema"}) or {}).get(
+        return (await self.db["hybridrag_meta"].find_one({"_id": "indexes_applied"}) or {}).get(
             "indexes", {}
         )
 
@@ -200,14 +216,20 @@ class Store:
         ]
         hint = (
             "Run `hybridrag setup`."
-            if any(s["status"] == "MISSING" for s in states.values())
-            else "Run `hybridrag doctor`."
+            if any(s["status"] in ("MISSING", "FAILED") for s in states.values())
+            else "They are being built. Try again in a moment."
         )
         return f"Search indexes are not ready: {'; '.join(parts)}. {hint}"
 
-    async def require(self, *names: str) -> None:
-        """Raise with the reason when an index a call depends on cannot answer. Success is remembered."""
-        if set(names) <= self._ready:
+    async def require(self, *names: str, fresh: bool = False) -> None:
+        """Raise with the reason when an index a call depends on cannot answer.
+
+        Success is remembered for a minute, because a missing index gives no results instead of an error.
+        """
+        now = time.monotonic()
+        if not fresh and all(
+            now - self._ready.get(n, -REMEMBER_READY) < REMEMBER_READY for n in names
+        ):
             return
         states = {n: s for n, s in (await self.index_states()).items() if n in names}
         if bad := {n: s for n, s in states.items() if not s["queryable"]}:
@@ -219,4 +241,4 @@ class Store:
             raise NotReadyError(
                 "the settings changed since the search indexes were built. Run `hybridrag setup`."
             )
-        self._ready.update(names)
+        self._ready.update(dict.fromkeys(names, now))

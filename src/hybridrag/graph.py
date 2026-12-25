@@ -9,8 +9,9 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from . import filters, search
-from .ingest import digest
+from . import search
+from .filters import Where
+from .ingest import Extract, digest
 from .llm import LLM
 from .parse import Chunk
 from .store import Store
@@ -49,7 +50,7 @@ def key(name: str) -> str:
     return " ".join(name.casefold().split()).removeprefix("the ")
 
 
-def extractor(llm: LLM, concurrency: int = 4) -> Any:
+def extractor(llm: LLM, concurrency: int = 4) -> Extract:
     gate = asyncio.Semaphore(concurrency)
 
     async def one(chunk_id: str, chunk: Chunk) -> list[dict[str, Any]]:
@@ -80,9 +81,7 @@ def extractor(llm: LLM, concurrency: int = 4) -> Any:
     return extract
 
 
-def _walk(
-    start: Any, depth: int, visible: list[dict[str, Any]], limit: int
-) -> list[dict[str, Any]]:
+def _walk(start: Any, depth: int, where: Where, limit: int) -> list[dict[str, Any]]:
     return [
         {
             "$graphLookup": {
@@ -92,7 +91,7 @@ def _walk(
                 "connectToField": "keys",
                 "maxDepth": depth - 1,
                 "depthField": "hops",
-                "restrictSearchWithMatch": {"$and": visible},
+                "restrictSearchWithMatch": where.mql(),
                 "as": "edge",
             }
         },
@@ -103,26 +102,20 @@ def _walk(
     ]
 
 
-def _allowed(workspace: str, conditions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{"workspace": workspace}, *filters.to_mql(conditions)]
-
-
 async def related_chunks(
     store: Store,
-    workspace: str,
-    conditions: list[dict[str, Any]],
+    where: Where,
     seeds: list[str],
     depth: int = 2,
     limit: int = 50,
 ) -> list[dict[str, Any]]:
     """Chunks connected to the seed chunks through shared names, closest and best connected first."""
-    allowed = _allowed(workspace, conditions)
     pipeline = [
-        {"$match": {"$and": [{"chunk_id": {"$in": seeds}}, *allowed]}},
+        {"$match": {"chunk_id": {"$in": seeds}, **where.mql()}},
         {"$limit": 500},
         {"$unwind": "$keys"},
         {"$group": {"_id": None, "names": {"$addToSet": "$keys"}}},
-        *_walk("$names", depth, allowed, 2000),
+        *_walk("$names", depth, where, 2000),
         {
             "$group": {
                 "_id": "$chunk_id",
@@ -133,30 +126,28 @@ async def related_chunks(
         {"$limit": limit},
     ]
     order = [row["_id"] async for row in await store.relations.aggregate(pipeline)]
-    fetch = [{"$match": {"_id": {"$in": order}}}, *search.visible(workspace, conditions)]
+    fetch = [{"$match": {"_id": {"$in": order}}}, *search.visible(where)]
     chunks = {row["_id"]: row async for row in await store.chunks.aggregate(fetch)}
     return [chunks[i] for i in order if i in chunks]
 
 
 async def neighbors(
     store: Store,
-    workspace: str,
-    conditions: list[dict[str, Any]],
+    where: Where,
     name: str,
     depth: int,
     limit: int,
 ) -> list[dict[str, Any]]:
     """The relations around a name. A name the caller may not see looks exactly like an unknown one."""
-    allowed = _allowed(workspace, conditions)
     pipeline = [
         {"$documents": [{"name": key(name)}]},
-        *_walk("$name", depth, allowed, limit),
+        *_walk("$name", depth, where, limit),
         {
             "$lookup": {
                 "from": "chunks",
                 "localField": "chunk_id",
                 "foreignField": "_id",
-                "pipeline": [*search.visible(workspace, conditions), {"$project": {"_id": 1}}],
+                "pipeline": [*search.visible(where), {"$project": {"_id": 1}}],
                 "as": "chunk",
             }
         },

@@ -13,7 +13,7 @@ TEXT = {".md", ".markdown", ".mdx", ".txt", ".rst"}
 HTML = {".html", ".htm"}
 OFFICE = {".docx", ".pptx", ".xlsx"}
 SUPPORTED = TEXT | HTML | {".pdf"}
-_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*$")
+_HEADING = re.compile(r"(#{1,6})\s+(\S.*)")
 _FENCE = re.compile(r"^\s*(```|~~~)")
 
 
@@ -85,8 +85,21 @@ def read(path: Path) -> str:
     raise ConfigError(f"{suffix or 'files without an extension'} is not supported")
 
 
+def _heading(line: str) -> tuple[int, str] | None:
+    """The level and text of a Markdown heading. Closing marks only count after a space, so "C#" stays."""
+    match = _HEADING.match(line)
+    if not match:
+        return None
+    text = match[2].rstrip()
+    bare = text.rstrip("#")
+    if bare and bare[-1].isspace():
+        text = bare.rstrip()
+    return len(match[1]), text[:200]
+
+
 def _pieces(text: str, limit: int) -> list[str]:
     """Split text that is too long at the best boundary available: paragraph, line, sentence, word."""
+    text = text.strip()
     if len(text) <= limit:
         return [text]
     for separator in ("\n\n", "\n", ". ", " "):
@@ -103,11 +116,7 @@ def _pieces(text: str, limit: int) -> list[str]:
             current = ""
         current += part
     pieces.append(current)
-    return [
-        small
-        for piece in pieces
-        for small in (_pieces(piece, limit) if len(piece) > limit and piece != text else [piece])
-    ]
+    return [small for piece in pieces for small in _pieces(piece, limit)]
 
 
 def chunk(markdown: str, limit: int) -> list[Chunk]:
@@ -118,10 +127,9 @@ def chunk(markdown: str, limit: int) -> list[Chunk]:
     for line in markdown.replace("\r\n", "\n").split("\n"):
         if _FENCE.match(line):
             fenced = not fenced
-        heading = None if fenced else _HEADING.match(line)
+        heading = None if fenced else _heading(line)
         if heading:
-            level = len(heading[1])
-            trail = [(n, t) for n, t in trail if n < level] + [(level, heading[2])]
+            trail = [(n, t) for n, t in trail if n < heading[0]] + [heading]
             sections.append((" > ".join(t for _, t in trail), []))
         else:
             sections[-1][1].append(line)
@@ -131,14 +139,14 @@ def chunk(markdown: str, limit: int) -> list[Chunk]:
         if not body:
             continue
         for piece in _pieces(body, limit):
-            if piece.strip():
-                text = f"{path}\n\n{piece.strip()}" if path else piece.strip()
+            if piece:
+                text = f"{path}\n\n{piece}" if path else piece
                 chunks.append(Chunk(text=text, heading=path))
     return chunks
 
 
 def title_of(markdown: str) -> str | None:
     for line in markdown.splitlines():
-        if match := _HEADING.match(line):
-            return match[2]
+        if heading := _heading(line):
+            return heading[1]
     return None

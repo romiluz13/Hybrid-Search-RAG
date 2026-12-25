@@ -10,6 +10,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from pymongo.errors import PyMongoError
 
 from .rag import HybridRAG
 from .types import Document, HybridRAGError, IngestResult, Memory, Mode, Neighbor
@@ -32,6 +33,8 @@ def _tool[**P, R](
                 return await work(*args, **kwargs)
             except (HybridRAGError, ValueError, OSError) as error:
                 raise ToolError(str(error)) from error
+            except PyMongoError as error:
+                raise ToolError(f"the database failed ({type(error).__name__})") from error
 
         return server.tool(annotations=hints)(run)
 
@@ -81,7 +84,7 @@ def create_server(rag: HybridRAG, write_root: Path | None = None) -> MCPServer:
             target = (root / path).resolve()
             if not target.is_relative_to(root):
                 raise HybridRAGError(f"{path} is outside the allowed folder")
-            return await rag.ingest(target)
+            return await rag.ingest(target, base=root)
 
         @_tool(server, ToolAnnotations(destructive_hint=True, open_world_hint=False))
         async def delete_document(source: str) -> bool:

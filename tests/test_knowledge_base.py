@@ -131,3 +131,80 @@ async def test_native_reranking_is_refused_where_the_server_lacks_it(rag):
         await rag.search("pump", rerank="native")
     with pytest.raises(ValueError, match="rerank"):
         await rag.search("pump", rerank="magic")
+
+
+async def test_deleting_a_name_that_several_tenants_use_never_guesses(rag):
+    for tenant in ("a", "b"):
+        await rag.scoped(tenant=tenant).ingest_text(f"Handbook of {tenant}.", source="h.md")
+    with pytest.raises(ValueError, match="2 documents"):
+        await rag.delete("h.md")
+    first = (await rag.scoped(tenant="a").documents())[0]
+    assert await rag.delete(id=first.id)
+    assert [d.metadata["tenant"] for d in await rag.documents()] == ["b"]
+
+
+async def test_a_document_shared_by_tenants_cannot_be_deleted_by_one_of_them(rag):
+    await rag.ingest_text("For both.", source="s", metadata={"tenant": ["a", "b"]})
+    assert await rag.scoped(tenant="a").search("both")
+    with pytest.raises(FilterError, match="shared"):
+        await rag.scoped(tenant="a").delete("s")
+    assert await rag.scoped(tenant="b").search("both")
+
+
+async def test_a_file_keeps_its_name_when_the_base_folder_is_given(rag, tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "x.md").write_text("First text.")
+    await rag.ingest(tmp_path)
+    (tmp_path / "sub" / "x.md").write_text("Second text.")
+    await rag.ingest(tmp_path / "sub" / "x.md", base=tmp_path)
+    assert [d.source for d in await rag.documents()] == ["sub/x.md"]
+    with pytest.raises(ValueError, match="inside"):
+        await rag.ingest(tmp_path / "sub", base=tmp_path / "sub" / "x.md")
+
+
+@pytest.mark.parametrize("scope", [{"workspace": ""}, {"tenant": ""}])
+def test_an_empty_scope_is_refused(rag, scope):
+    with pytest.raises(FilterError, match="empty"):
+        rag.scoped(**scope)
+
+
+def test_a_scope_cannot_be_changed_by_a_value_that_only_looks_equal(rag):
+    with pytest.raises(FilterError, match="already limited"):
+        rag.scoped(tenant=1).scoped(tenant=True)
+
+
+@pytest.mark.parametrize("mode", ["text", "hybrid", "vector"])
+async def test_very_long_questions_work(rag, mode):
+    await rag.ingest_text("The Zephyr pump.", source="p")
+    for question in (
+        "zephyr " + " ".join(f"word{i}" for i in range(1500)),
+        "zephyr " + "".join(chr(0x4E00 + i) for i in range(3000)),
+    ):
+        assert (await rag.search(question, mode=mode))[0].source == "p"
+
+
+async def test_score_fusion_uses_the_weights_and_reports_ranks(rag):
+    await rag.ingest_text("zephyr zephyr zephyr", source="words")
+    await rag.ingest_text("zephyr pump manual for the quiet workshop", source="long")
+    hits = await rag.search("zephyr", fusion="score", vector_weight=0.5)
+    assert {h.source for h in hits} == {"words", "long"}
+    assert all(set(h.ranks) == {"vector", "text"} for h in hits)
+    assert sorted(h.ranks["text"] for h in hits) == [1, 2]
+    only_text = await rag.search("zephyr", fusion="score", vector_weight=0)
+    text = await rag.search("zephyr", mode="text")
+    assert [h.source for h in only_text] == [h.source for h in text]
+
+
+async def test_native_reranking_does_not_pretend_to_cover_the_graph(rag):
+    with pytest.raises(ValueError, match="graph"):
+        await rag.search("pump", mode="graph", rerank="native")
+
+
+async def test_views_share_one_model_client(rag, monkeypatch):
+    made = []
+    monkeypatch.setattr("hybridrag.rag.connect", lambda settings: made.append(1) or object())
+    fresh = type(rag)(rag.settings, embedder=rag.embedder)
+    views = [fresh.scoped(tenant=t) for t in ("a", "b")]
+    assert views[0].llm is views[1].llm is fresh.llm
+    assert made == [1]
+    await fresh.close()

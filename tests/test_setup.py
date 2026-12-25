@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 
 import pytest
@@ -68,3 +69,93 @@ async def test_a_new_filter_field_works_as_soon_as_setup_returns():
                     ), mode
         finally:
             await rag.db.client.drop_database(rag.db.name)
+
+
+async def test_message_expiry_can_be_changed_and_turned_off():
+    first = settings(message_ttl_days=30)
+    async with HybridRAG(first, embedder=WordEmbedder()) as rag:
+        try:
+            for days in (30, 7, None):
+                changed = first.model_copy(update={"message_ttl_days": days})
+                async with HybridRAG(changed, embedder=WordEmbedder()) as view:
+                    await view.ensure_indexes()
+                    found = (await view.store.messages.index_information()).get("ttl", {})
+                    assert found.get("expireAfterSeconds") == (days and days * 86400)
+        finally:
+            await rag.db.client.drop_database(rag.db.name)
+
+
+async def test_an_index_that_disappears_is_reported_not_answered_with_nothing():
+    async with HybridRAG(settings(), embedder=WordEmbedder()) as rag:
+        try:
+            await rag.ensure_indexes()
+            await rag.ingest_text("The Zephyr pump.", source="p")
+            assert await rag.search("zephyr")
+            for name in (rag.store.vector_index, "chunks_text"):
+                await rag.store.chunks.drop_search_index(name)
+            while [i async for i in await rag.store.chunks.list_search_indexes()]:
+                await asyncio.sleep(0.2)
+            for mode in ("vector", "text", "hybrid"):
+                # A dropped index can answer for another moment. It must never say "nothing found".
+                with pytest.raises(NotReadyError, match="hybridrag setup"):
+                    while await rag.search("zephyr", mode=mode):
+                        await asyncio.sleep(0.2)
+                    pytest.fail("a missing index looked like an empty result")
+        finally:
+            await rag.db.client.drop_database(rag.db.name)
+
+
+async def test_vectors_of_two_models_never_mix():
+    class Other(WordEmbedder):
+        name = "other-model"
+
+    before = settings()
+    async with HybridRAG(before, embedder=WordEmbedder()) as rag:
+        try:
+            await rag.ensure_indexes()
+            await rag.ingest_text("The Zephyr pump.", source="p")
+            await rag.remember("Works from Lisbon", user="dana")
+            async with HybridRAG(before, embedder=Other()) as changed:
+                with pytest.raises(NotReadyError, match="hybridrag setup"):
+                    await changed.search("zephyr")
+                await changed.ensure_indexes()
+                assert (await changed.documents())[0].status == "outdated"
+                with pytest.raises(NotReadyError, match="ingest"):
+                    await changed.search("zephyr", mode="vector")
+                assert (await changed.recall("Lisbon", user="dana"))[0].text == "Works from Lisbon"
+                assert (await changed.ingest_text("The Zephyr pump.", source="p")).status == "ready"
+                assert (await changed.search("zephyr", mode="vector"))[0].source == "p"
+                assert (await changed.documents())[0].status == "ready"
+        finally:
+            await rag.db.client.drop_database(rag.db.name)
+
+
+async def test_setup_builds_a_failed_index_again(monkeypatch):
+    async with HybridRAG(settings(), embedder=WordEmbedder()) as rag:
+        try:
+            await rag.ensure_indexes()
+            before = {
+                i["name"]: i["id"] async for i in await rag.store.chunks.list_search_indexes()
+            }
+            real, calls = rag.store.index_states, []
+
+            async def failed_once():
+                states = await real()
+                if not calls:
+                    states["chunks_text"]["status"] = "FAILED"
+                calls.append(1)
+                return states
+
+            monkeypatch.setattr(rag.store, "index_states", failed_once)
+            await rag.ensure_indexes()
+            after = {i["name"]: i["id"] async for i in await rag.store.chunks.list_search_indexes()}
+            assert after["chunks_text"] != before["chunks_text"]
+            assert after[rag.store.vector_index] == before[rag.store.vector_index]
+        finally:
+            await rag.db.client.drop_database(rag.db.name)
+
+
+def test_a_wrong_setting_never_shows_its_value():
+    with pytest.raises(ValueError, match="must start with") as error:
+        Settings(_env_file=None, mongodb_uri="mongo://bob:hunter2@host/")
+    assert "hunter2" not in str(error.value)

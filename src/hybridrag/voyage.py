@@ -15,8 +15,12 @@ _BATCH_CHARS = 120_000
 
 
 class Embedder(Protocol):
-    """Anything that turns text into vectors. Pass your own to `HybridRAG(embedder=...)`."""
+    """Anything that turns text into vectors. Pass your own to `HybridRAG(embedder=...)`.
 
+    Give it a `name` and change that name whenever its vectors change.
+    """
+
+    name: str
     dimensions: int
 
     async def embed_chunks(self, chunks: list[str]) -> list[list[float]]:
@@ -40,7 +44,7 @@ class Voyage:
         default = (
             "https://ai.mongodb.com/v1" if key.startswith("al-") else "https://api.voyageai.com/v1"
         )
-        self.model = settings.model
+        self.name = self.model = settings.model
         self.rerank_model = settings.rerank_model
         self._http = httpx.AsyncClient(
             base_url=(settings.voyage_base_url or default).rstrip("/"),

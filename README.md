@@ -6,7 +6,7 @@
 [![PyPI](https://img.shields.io/pypi/v/mongodb-hybridrag)](https://pypi.org/project/mongodb-hybridrag/)
 [![License](https://img.shields.io/badge/license-Apache_2.0-blue)](LICENSE)
 
-Your text, vectors, graph, conversations and memories live in one database. MongoDB creates the embeddings, merges the searches and walks the graph. There is no second store to keep in step.
+Your text, vectors, graph, conversations and memories live in one database. MongoDB creates the embeddings, merges the searches and walks the graph. Your code never copies data between stores.
 
 ## Quick start
 
@@ -61,16 +61,16 @@ Fields you filter on, such as `team` and `tenant`, are listed once in `FILTER_FI
 claude mcp add hybridrag -- hybridrag mcp
 ```
 
-Any MCP client can search the knowledge base, read around a passage, follow relations and recall memories. It can only read, unless you allow writes to one folder.
+Any MCP client can search the knowledge base, read around a passage, follow relations and recall memories. It can only read, unless you start it with `--allow-writes`.
 
 ## What you can rely on
 
 - **An ingest is done when it can be found.** `ready` means both search indexes returned every chunk. Readers see the old version or the new one, never a mix, even if the process dies half way.
 - **A tenant stays a tenant.** The scope is applied inside vector search, text search and every step of a graph walk, then once more on the live documents.
-- **Citations point at real sources.** The code checks each one, removes those the model invented and tells you.
-- **Nothing is swapped behind your back.** If your server lacks a feature, you get an error that says what to do.
+- **Citations point at real sources.** The code checks each one in the finished answer, removes those the model invented and tells you.
+- **Nothing is swapped behind your back.** If your server lacks a feature, you get an error that says what to do. An answer names the model that wrote it.
 
-Each of these is a test that runs against a real MongoDB 9.0.9 on every change.
+The first three are tested against a real MongoDB 9.0.9 on every change.
 
 ## Measured
 
@@ -86,7 +86,7 @@ Hybrid search helps most when people look up exact names. On natural questions a
 
 ## Read more
 
-- [Guide](docs/guide.md): every feature, setting and API call
+- [Guide](docs/guide.md): features, settings, REST API and production
 - [How it works](docs/how-it-works.md): the design and the reasons
 - [Moving from 0.4.0](docs/migration.md): 1.0 is a rewrite, and you ingest again
 - [Contributing](CONTRIBUTING.md) and [changes](CHANGELOG.md)

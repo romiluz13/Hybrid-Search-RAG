@@ -1,10 +1,11 @@
 """Reproduce the retrieval numbers in the README.
 
     uv run python evals/benchmark.py python-reference
-    uv run python evals/benchmark.py scifact --data path/to/scifact
+    uv run python evals/benchmark.py scifact --data path/to/scifact --weights 0.5 0.9
 
 `python-reference` is made on the spot from the docstrings of the running Python: each question names one
-function or class exactly, the way people look up identifiers. The others are BEIR datasets, downloaded from
+function or class exactly, the way people look up identifiers. The README used Python 3.13.18, and other versions
+differ slightly. The others are BEIR datasets, downloaded from
 https://github.com/beir-cellar/beir, where questions are natural sentences.
 """
 
@@ -66,8 +67,10 @@ async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("dataset")
     parser.add_argument("--data", type=Path)
-    parser.add_argument("--weights", type=float, nargs="*", default=[0.8])
+    parser.add_argument("--weights", type=float, nargs="*", default=[Settings().vector_weight])
     args = parser.parse_args()
+    if (args.dataset == "python-reference") == bool(args.data):
+        parser.error("name python-reference, or another dataset with --data")
     documents, questions = beir(args.data) if args.data else python_reference()
     settings = Settings(
         mongodb_database=f"benchmark_{args.dataset.replace('-', '_')}", ready_timeout=600

@@ -28,8 +28,12 @@ class Tool:
 
 
 class Chat(Protocol):
-    """One conversation. After `turn()` finishes, `text` and `calls` hold what the model said."""
+    """One conversation. After `turn()` finishes, `text` and `calls` hold what the model said.
 
+    `model` is the model that replied. It can differ from the one you asked for, if the API used a fallback.
+    """
+
+    model: str | None
     text: str
     calls: list[ToolCall]
 
@@ -97,6 +101,9 @@ class Claude:
             # If a safety classifier declines a request, the API retries it on another Claude model.
             self.options |= {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 
+    async def close(self) -> None:
+        await self.client.close()
+
     def chat(self, system: str, tools: Sequence[Tool] = ()) -> Chat:
         return _ClaudeChat(self, system, tools)
 
@@ -118,6 +125,7 @@ class Claude:
 class _ClaudeChat:
     def __init__(self, llm: Claude, system: str, tools: Sequence[Tool]):
         self.llm, self.system, self.text, self.calls = llm, system, "", []
+        self.model: str | None = None
         self.messages: list[Any] = []
         self.tools = [
             {"name": t.name, "description": t.description, "input_schema": t.schema} for t in tools
@@ -157,6 +165,7 @@ class _ClaudeChat:
             raise HybridRAGError(f"the model stopped early: {message.stop_reason}")
         # The full content goes back unchanged: thinking blocks are only valid that way.
         self.messages.append({"role": "assistant", "content": message.content})
+        self.model = message.model
         self.text = "".join(b.text for b in message.content if b.type == "text")
         self.calls = [
             ToolCall(b.id, b.name, dict(b.input)) for b in message.content if b.type == "tool_use"
@@ -174,6 +183,9 @@ class OpenAICompatible:
         self.options: dict[str, Any] = {"model": settings.llm_model}
         if settings.llm_reasoning_effort:
             self.options["reasoning_effort"] = settings.llm_reasoning_effort
+
+    async def close(self) -> None:
+        await self.client.close()
 
     def chat(self, system: str, tools: Sequence[Tool] = ()) -> Chat:
         return _OpenAIChat(self, system, tools)
@@ -195,6 +207,7 @@ class OpenAICompatible:
 class _OpenAIChat:
     def __init__(self, llm: OpenAICompatible, system: str, tools: Sequence[Tool]):
         self.llm, self.text, self.calls = llm, "", []
+        self.model: str | None = None
         self.messages: list[Any] = [{"role": "system", "content": system}]
         self.tools = [
             {
@@ -229,7 +242,7 @@ class _OpenAIChat:
         async for chunk in stream:
             if not chunk.choices:
                 continue
-            choice = chunk.choices[0]
+            choice, self.model = chunk.choices[0], chunk.model
             reason = choice.finish_reason or reason
             if choice.delta.content:
                 text += choice.delta.content

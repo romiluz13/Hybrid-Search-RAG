@@ -6,6 +6,7 @@ Filters look like MongoDB queries on metadata: {"year": {"$gte": 2024}, "categor
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -102,3 +103,18 @@ def check_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(key, str) or not key or "." in key or "$" in key or "\x00" in key:
             raise FilterError(f"metadata key {key!r} must be a plain name without '.' or '$'")
     return dict(metadata)
+
+
+@dataclass(frozen=True)
+class Where:
+    """What a caller may see: one workspace, their scope and their filter. Every read goes through this."""
+
+    workspace: str
+    conditions: list[dict[str, Any]]
+
+    def mql(self) -> dict[str, Any]:
+        return {"$and": [{"workspace": {"$eq": self.workspace}}, *to_mql(self.conditions)]}
+
+    def search(self) -> list[dict[str, Any]]:
+        workspace = {"equals": {"path": "workspace", "value": self.workspace}}
+        return [workspace, *to_search(self.conditions)]

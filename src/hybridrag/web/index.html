@@ -8,7 +8,7 @@
   color-scheme: light dark;
   --page: light-dark(#f7faf9, #10201f); --raised: light-dark(#ffffff, #172b2a); --ink: light-dark(#12302f, #e3eeeb);
   --quiet: light-dark(#4d6664, #9db5b1); --line: light-dark(#cfdcd9, #2c4543); --leaf: light-dark(#00684a, #4fcf9d);
-  --on-leaf: light-dark(#ffffff, #0c1f1a); --marker: light-dark(#ffe27a, #6b5a12); --alarm: light-dark(#a3261b, #ff9d92);
+  --on-leaf: light-dark(#ffffff, #0c1f1a); --marker: light-dark(#ffe27a, #7d6400); --alarm: light-dark(#a3261b, #ff9d92);
   --read: Charter, "Bitstream Charter", "Source Serif 4", Georgia, serif;
 }
 * { box-sizing: border-box; }
@@ -29,7 +29,7 @@ button { cursor: pointer; }
 #question { display: block; width: 100%; border: 0; background: none; resize: vertical; min-height: 4.5rem; padding: 1rem 1.1rem .5rem; font: 1.35rem/1.4 var(--read); outline: none; }
 #question::placeholder { color: var(--quiet); }
 .controls { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: center; padding: .6rem .75rem .75rem 1.1rem; }
-.controls label { display: flex; gap: .45rem; align-items: center; font-size: .9rem; color: var(--quiet); }
+.controls label { white-space: nowrap; display: flex; gap: .45rem; align-items: center; font-size: .9rem; color: var(--quiet); }
 .controls select { color: var(--ink); background: var(--page); border: 1px solid var(--line); border-radius: .4rem; padding: .35rem .5rem; }
 .go { margin-left: auto; background: var(--leaf); color: var(--on-leaf); border: 0; border-radius: .5rem; padding: .55rem 1.2rem; font-weight: 600; }
 .plain { background: none; border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .7rem; font-size: .9rem; }
@@ -39,13 +39,17 @@ button { cursor: pointer; }
 h2 { font-size: 1rem; margin: 0 0 .75rem; }
 #answer { font: 1.2rem/1.65 var(--read); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 42rem; }
 .cite { font: 600 .8rem/1 system-ui, sans-serif; background: var(--marker); border: 0; border-radius: .25rem; padding: .2rem .4rem; margin-inline: .1rem; vertical-align: .15em; }
-#steps { margin: 1.5rem 0 0; padding-left: 1.2rem; font-size: .9rem; color: var(--quiet); }
+.together { white-space: nowrap; }
+#steps-part { margin-top: 1.5rem; font-size: .9rem; color: var(--quiet); }
+#steps-part p { margin: 0 0 .3rem; }
+#steps { margin: 0; padding-left: 1.2rem; font-size: .9rem; color: var(--quiet); }
 
 #sources { list-style: none; margin: 0; padding: 0; }
 #sources li { border-top: 1px solid var(--line); padding: .9rem 0 1.1rem; scroll-margin-top: 1rem; }
 #sources li:first-child { border-top: 0; padding-top: 0; }
 #sources .name { font-weight: 600; overflow-wrap: anywhere; }
 #sources .cited .name { background: var(--marker); box-shadow: 0 0 0 .2rem var(--marker); border-radius: .1rem; }
+#sources li:focus .text { background: color-mix(in srgb, var(--marker) 45%, transparent); }
 #sources li:focus { outline: 3px solid var(--leaf); outline-offset: .4rem; border-radius: .2rem; }
 #sources .text { margin: .5rem 0 0; font: 1rem/1.55 var(--read); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
 #sources .text.open { display: block; }
@@ -55,8 +59,8 @@ h2 { font-size: 1rem; margin: 0 0 .75rem; }
 #library { border-top: 1px solid var(--line); padding-block: 1.5rem 4rem; }
 .shelf { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin-bottom: 1rem; }
 .shelf h2 { margin: 0; }
-#documents { list-style: none; padding: 0; margin: 0; columns: 22rem 3; column-gap: 2.5rem; }
-#documents li { break-inside: avoid; display: flex; gap: .75rem; align-items: center; justify-content: space-between; padding: .35rem 0; }
+#documents { list-style: none; padding: 0; margin: 0;  }
+#documents li { break-inside: avoid; display: flex; gap: .75rem; align-items: baseline; padding: .35rem 0; }
 #documents span { overflow-wrap: anywhere; }
 #library.dropping { background: color-mix(in srgb, var(--marker) 35%, transparent); }
 #key { background: var(--raised); border: 1px solid var(--line); border-radius: .75rem; padding: 1rem 1.1rem; margin-block: .75rem; }
@@ -108,7 +112,7 @@ h2 { font-size: 1rem; margin: 0 0 .75rem; }
         <h2 id="answer-title">Answer</h2>
         <div id="answer"></div>
         <p id="removed" class="quiet" hidden></p>
-        <ol id="steps" hidden></ol>
+        <div id="steps-part" hidden><p>Searches the agent ran</p><ol id="steps"></ol></div>
       </section>
       <section aria-labelledby="sources-title">
         <h2 id="sources-title">Sources</h2>
@@ -125,6 +129,7 @@ h2 { font-size: 1rem; margin: 0 0 .75rem; }
       <input id="files" type="file" multiple hidden accept=".md,.markdown,.mdx,.txt,.rst,.html,.htm,.pdf,.docx,.pptx,.xlsx">
       <span id="library-state" class="quiet" role="status"></span>
     </div>
+    <p class="quiet">Answers mark the passages they use, so you can check them against these documents.</p>
     <ul id="documents"></ul>
   </section>
 </div>
@@ -172,17 +177,23 @@ function showSources(sources, cited) {
 }
 
 function showAnswer(answer) {
+  const nodes = [];
   const parts = answer.text.split(/\[(\d+)\]/);
-  $("answer").replaceChildren(...parts.map((part, i) => {
-    if (i % 2 === 0) return document.createTextNode(part);
+  parts.forEach((part, i) => {
+    if (i % 2 === 0) { nodes.push(part); return; }
     const cite = el("button", part, "cite"); cite.type = "button"; cite.setAttribute("aria-label", `Go to source ${part}`);
     cite.onclick = () => { const item = $(`source-${part}`); item.scrollIntoView({ block: "nearest" }); item.focus({ preventScroll: true }); };
-    return cite;
-  }));
+    // A mark such as "." or ")" stays on the line of the citation it follows.
+    const mark = /^[.,;:!?)]+/.exec(parts[i + 1])?.[0] || "";
+    parts[i + 1] = parts[i + 1].slice(mark.length);
+    const together = el("span", null, "together"); together.append(cite, mark);
+    nodes.push(together);
+  });
+  $("answer").replaceChildren(...nodes);
   const gone = answer.removed_citations.length;
   $("removed").hidden = !gone;
   $("removed").textContent = gone ? `Removed ${gone} citation${gone > 1 ? "s" : ""} to sources that do not exist.` : "";
-  $("steps").hidden = !answer.steps.length;
+  $("steps-part").hidden = !answer.steps.length;
   $("steps").replaceChildren(...answer.steps.map((s) => el("li", `${s.tool.replaceAll("_", " ")}: ${Object.values(s.arguments).join(", ")}${s.error ? " (failed)" : ""}`)));
   showSources(answer.sources, answer.citations);
 }
@@ -209,7 +220,7 @@ $("ask").onsubmit = async (event) => {
   problem();
   running = new AbortController();
   $("go").textContent = "Stop"; $("state").textContent = kind === "search" ? "Searching" : "Reading your documents";
-  $("sources").replaceChildren(); $("no-sources").hidden = $("removed").hidden = $("steps").hidden = true;
+  $("sources").replaceChildren(); $("no-sources").hidden = $("removed").hidden = $("steps-part").hidden = true;
   $("answer").textContent = ""; $("answer-part").hidden = kind === "search";
   $("result").classList.toggle("only-sources", kind === "search"); $("result").hidden = false;
   let finished = false;
@@ -218,7 +229,7 @@ $("ask").onsubmit = async (event) => {
       showSources(await (await post("/api/search", { query: question, mode }, running.signal)).json(), []);
       finished = true;
     } else {
-      const response = await post("/api/ask", { question, agent: kind === "agent", mode }, running.signal);
+      const response = await post("/api/ask", kind === "agent" ? { question, agent: true } : { question, mode }, running.signal);
       for await (const [type, data] of readEvents(response)) {
         if (type === "text") { $("answer").append(data); $("state").textContent = "Writing"; }
         else if (type === "answer") { showAnswer(data); finished = true; }
@@ -247,11 +258,11 @@ async function loadDocuments() {
       remove.onclick = async () => {
         if (!timer) { remove.textContent = "Delete for good?"; timer = setTimeout(() => { timer = 0; remove.textContent = "Delete"; }, 4000); return; }
         clearTimeout(timer); remove.disabled = true;
-        try { await call(`/api/documents?source=${encodeURIComponent(d.source)}`, { method: "DELETE" }); $("library-state").textContent = `Deleted ${d.source}`; }
+        try { await call(`/api/documents?id=${d.id}`, { method: "DELETE" }); $("library-state").textContent = `Deleted ${d.source}`; }
         catch (error) { $("library-state").textContent = error.message; }
         loadDocuments();
       };
-      item.append(el("span", d.source + (d.status === "ready" ? "" : " (not searchable yet)")), remove);
+      item.append(el("span", d.source + ({ indexing: " (a new version is not searchable yet)", outdated: " (embedded by another model; add it again)" }[d.status] || "")), remove);
       return item;
     }));
     if (!documents.length) $("library-state").textContent = "No documents yet. Add a Markdown, text, HTML or PDF file to start.";

@@ -22,7 +22,7 @@ class ScriptedLLM:
     def chat(self, system: str, tools: Any = ()) -> "ScriptedLLM":
         self.seen.append(("system", system))
         self.calls: list[ToolCall] = []
-        self.text = ""
+        self.text, self.model = "", "scripted"
         return self
 
     def user(self, text: str) -> None:

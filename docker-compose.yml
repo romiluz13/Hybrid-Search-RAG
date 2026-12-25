@@ -14,22 +14,16 @@ services:
   setup:
     build: .
     command: hybridrag setup
+    env_file: .env
     environment: &app
       MONGODB_URI: mongodb://mongodb:27017/?directConnection=true
-      MONGODB_DATABASE: ${MONGODB_DATABASE:-hybridrag}
-      VOYAGE_API_KEY: ${VOYAGE_API_KEY}
-      HYBRIDRAG_API_KEY: ${HYBRIDRAG_API_KEY:?set it in .env}
-      FILTER_FIELDS: ${FILTER_FIELDS:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
-      LLM_MODEL: ${LLM_MODEL:-}
     depends_on:
       mongodb:
         condition: service_healthy
 
   api:
     build: .
+    env_file: .env
     environment: *app
     ports:
       - 127.0.0.1:8000:8000

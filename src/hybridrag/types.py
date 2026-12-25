@@ -36,6 +36,9 @@ class IngestResult(BaseModel):
 
 
 class Document(BaseModel):
+    """`status`: ready, indexing (a new version waits for the indexes), or outdated (embedded by another model)."""
+
+    id: str
     source: str
     title: str | None = None
     status: str
@@ -63,17 +66,17 @@ class Source(Hit):
 
 
 class Answer(BaseModel):
-    """`citations` are source numbers that were checked; invented ones are in `removed_citations`."""
+    """`citations` are source numbers that were checked; invented ones are in `removed_citations`.
+
+    `model` is the model that replied, as its API reports it.
+    """
 
     text: str
     sources: list[Source] = Field(default_factory=list)
     citations: list[int] = Field(default_factory=list)
     removed_citations: list[int] = Field(default_factory=list)
     steps: list[dict[str, Any]] = Field(default_factory=list)
-
-    @property
-    def grounded(self) -> bool:
-        return bool(self.citations)
+    model: str | None = None
 
 
 class Neighbor(BaseModel):

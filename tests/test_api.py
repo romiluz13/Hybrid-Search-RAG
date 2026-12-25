@@ -2,14 +2,18 @@ import json
 
 import httpx
 import pytest
+from pydantic import SecretStr
 from scripted import ScriptedLLM
 
+from hybridrag import ConfigError, FilterError, HybridRAG
 from hybridrag.api import create_app
-from hybridrag.types import ConfigError
 
 
 def client(rag, base="http://127.0.0.1:8000", **settings):
-    app = create_app(rag, rag.settings.model_copy(update=settings))
+    view = rag.scoped()
+    secrets = {name: SecretStr(value) for name, value in settings.items()}
+    view.settings = rag.settings.model_copy(update=secrets)
+    app = create_app(view)
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base)
 
 
@@ -63,7 +67,7 @@ async def test_mistakes_come_back_as_readable_errors(rag):
 
 async def test_without_a_key_only_this_machine_may_call(rag):
     with pytest.raises(ConfigError, match="HYBRIDRAG_API_KEY"):
-        create_app(rag, rag.settings, host="0.0.0.0")
+        create_app(rag, host="0.0.0.0")
     async with client(rag, base="http://evil.example") as http:
         assert (await http.get("/api/documents")).status_code == 403
     async with client(rag) as http:
@@ -113,3 +117,66 @@ async def test_the_page_is_served_and_locked_down(rag):
         assert "innerHTML" not in page.text
         assert "default-src 'none'" in page.headers["content-security-policy"]
         assert (await http.get("/api/health")).json()["ready"] is True
+
+
+async def test_a_large_body_is_refused_before_it_is_read(rag):
+    sent = 0
+
+    async def endless():
+        nonlocal sent
+        for _ in range(200):
+            sent += 1
+            yield b"x" * 1_000_000
+
+    async with client(rag, hybridrag_api_key="s3cret") as http:
+        assert (await http.post("/api/search", content=endless())).status_code == 401
+        assert sent <= 1
+        sent = 0
+        headers = {"Authorization": "Bearer s3cret", "Content-Type": "application/json"}
+        reply = await http.post("/api/search", content=endless(), headers=headers)
+        assert reply.status_code == 413 and "large" in reply.json()["error"]
+        assert sent <= 5
+
+
+async def test_two_uploads_with_one_name_are_refused(rag):
+    async with client(rag) as http:
+        files = [("files", ("n.md", b"one")), ("files", ("sub/n.md", b"two"))]
+        reply = await http.post("/api/documents", files=files)
+        assert reply.status_code == 400 and "n.md" in reply.json()["error"]
+    assert await rag.documents() == []
+
+
+async def test_without_a_key_another_machine_cannot_pretend_to_be_local(rag):
+    app = create_app(rag)
+    remote = httpx.ASGITransport(app=app, client=("203.0.113.9", 5000))
+    async with httpx.AsyncClient(transport=remote, base_url="http://127.0.0.1:8000") as http:
+        assert (await http.get("/api/documents")).status_code == 403
+
+
+@pytest.mark.parametrize("keys", ["{}", '{"k": {}}', '{"k": {"tenant": ""}}', "[]", "nonsense"])
+async def test_a_key_list_that_protects_nothing_is_refused(rag, keys):
+    with pytest.raises((ConfigError, FilterError)):
+        client(rag, hybridrag_api_keys=keys)
+
+
+async def test_health_says_why_when_something_is_wrong(rag):
+    async with client(rag) as http:
+        assert (await http.get("/api/health")).status_code == 200
+    down = rag.settings.model_copy(
+        update={
+            "mongodb_uri": SecretStr("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200"),
+        }
+    )
+    async with HybridRAG(down, embedder=rag.embedder) as broken, client(broken) as http:
+        for reply in (
+            await http.get("/api/health"),
+            await http.post("/api/search", json={"query": "x"}),
+        ):
+            assert reply.status_code == 503 and "database" in reply.json()["error"]
+
+
+async def test_the_agent_refuses_options_it_would_ignore(rag):
+    async with client(rag) as http:
+        for option in ({"mode": "text"}, {"filter": {"year": 1}}):
+            reply = await http.post("/api/ask", json={"question": "x", "agent": True, **option})
+            assert reply.status_code == 400

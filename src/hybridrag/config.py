@@ -13,7 +13,9 @@ LOCAL_URI = "mongodb://127.0.0.1:27018/?directConnection=true"
 class Settings(BaseSettings):
     """Every setting has a working default except the keys."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True)
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", env_ignore_empty=True, hide_input_in_errors=True
+    )
 
     mongodb_uri: SecretStr = SecretStr(LOCAL_URI)
     mongodb_database: str = "hybridrag"
@@ -43,9 +45,10 @@ class Settings(BaseSettings):
     # Extract relations with the LLM while ingesting. Costs one model call per new chunk.
     graph: bool = False
 
-    chunk_chars: int = Field(default=2000, ge=200, le=60_000)
+    # Automated embedding cuts a text after 32,000 tokens. At most one token per character always fits.
+    chunk_chars: int = Field(default=2000, ge=200, le=30_000)
     ready_timeout: float = 120.0
-    message_ttl_days: int | None = None
+    message_ttl_days: int | None = Field(default=None, ge=1)
 
     # REST API: one key, or a JSON object of {"key": {"field": "value"}} that binds a key to a scope.
     hybridrag_api_key: SecretStr | None = None

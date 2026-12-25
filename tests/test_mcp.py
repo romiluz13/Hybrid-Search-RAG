@@ -17,7 +17,11 @@ async def test_an_agent_can_search_read_and_list(rag):
         assert set(tools) == {"search", "read_chunk", "graph_neighbors", "list_documents", "recall"}
         assert all(t.annotations.read_only_hint for t in tools.values())
         found = await client.call_tool("search", {"query": "Zephyr"})
-        assert "pump.md" in found.content[0].text
+        hit = data(found)[0]
+        hit = hit[0] if isinstance(hit, list) else hit
+        assert hit["source"] == "pump.md"
+        read = await client.call_tool("read_chunk", {"chunk_id": hit["chunk_id"]})
+        assert "must be primed" in read.content[0].text
         assert "pump.md" in (await client.call_tool("list_documents", {})).content[0].text
         wrong = await client.call_tool("search", {"query": "x", "filter": {"colour": "red"}})
         assert wrong.is_error and "colour" in wrong.content[0].text
@@ -33,7 +37,11 @@ async def test_writes_are_opt_in_and_stay_inside_one_folder(rag, tmp_path):
             refused = await client.call_tool("ingest", {"path": path})
             assert refused.is_error and "outside" in refused.content[0].text
         assert not (await client.call_tool("ingest", {"path": "."})).is_error
-        assert {d.source for d in await rag.documents()} == {"ok.md"}
+        (tmp_path / "kb" / "sub").mkdir()
+        (tmp_path / "kb" / "sub" / "x.md").write_text("Deeper.")
+        assert not (await client.call_tool("ingest", {"path": "sub/x.md"})).is_error
+        assert not (await client.call_tool("ingest", {"path": "."})).is_error
+        assert {d.source for d in await rag.documents()} == {"ok.md", "sub/x.md"}
         assert not (
             await client.call_tool("remember", {"text": "Likes tea", "user": "dana"})
         ).is_error
@@ -42,4 +50,5 @@ async def test_writes_are_opt_in_and_stay_inside_one_folder(rag, tmp_path):
             in (await client.call_tool("recall", {"query": "tea", "user": "dana"})).content[0].text
         )
         assert not (await client.call_tool("delete_document", {"source": "ok.md"})).is_error
+        await rag.delete("sub/x.md")
     assert await rag.documents() == []

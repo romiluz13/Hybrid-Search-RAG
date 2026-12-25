@@ -24,7 +24,7 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 - Python 3.12 or later.
 - `hybrid` now means vector plus text search. It was a graph mode in 0.4.0.
-- Reranking is off by default.
+- Reranking is off by default, and results are merged by `$rankFusion` instead of `$scoreFusion`. Pass `fusion="score"` for the old behaviour.
 
 ### Removed
 

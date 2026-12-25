@@ -27,8 +27,9 @@ Start that MongoDB with `hybridrag up`, or set `HYBRIDRAG_TEST_URI`.
 ## Rules
 
 - Test behaviour through `HybridRAG`, HTTP, MCP or the CLI, against a real MongoDB. Never mock the database. Fake only the embedding model or the language model.
-- Every read applies `_conditions()`, in the index and again in `search.visible()`. A new read path needs a test that a second tenant sees nothing.
+- Every read of the knowledge base goes through `filters.Where`, in the index and again in `search.visible()`. A new read path needs a test that a second tenant sees nothing.
 - `ready` means both indexes were asked and answered. Do not report success on assumption.
+- An ingest can die between any two calls. Read the top of `ingest.py` before you change it, and test the crash.
 - Never switch methods silently. If the server lacks a feature, raise an error that says what to do.
-- `$vectorSearch` takes MongoDB operators, `$search` takes its own. Write filters once in `filters.py`; do not build either by hand.
+- `$vectorSearch` takes MongoDB operators, `$search` takes its own. Write a caller's filter once in `filters.py`; do not build either by hand.
 - MongoDB and the SDKs change quickly. Check the current documentation and the installed version, not memory.
