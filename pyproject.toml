@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "mongodb-hybridrag"
-version = "1.0.0rc1"
+version = "1.0.0"
 description = "Hybrid search, knowledge bases and agent memory on MongoDB, in one small Python package"
 readme = "README.md"
 license = "Apache-2.0"

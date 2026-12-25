@@ -9,7 +9,7 @@ The [command line](#command-line) and the [REST API](#rest-api) changed too.
 ## Steps
 
 1. Keep your 0.4.0 environment and database as they are. They are your way back.
-2. Create a new virtual environment with Python 3.12 or later and install `mongodb-hybridrag>=1.0.0rc1`.
+2. Create a new virtual environment with Python 3.12 or later and install `mongodb-hybridrag>=1.0`.
 3. Set `MONGODB_DATABASE` to a **new name**. The default, `hybridrag`, is the same as in 0.4.0, so set it even if you never did before.
 4. Rename your settings (table below). 1.0 silently ignores names it does not know, so an old name has no effect and raises no error.
 5. Create the indexes and ingest your original files again:

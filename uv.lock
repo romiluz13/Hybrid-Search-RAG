@@ -1439,7 +1439,7 @@ wheels = [
 
 [[package]]
 name = "mongodb-hybridrag"
-version = "1.0.0rc1"
+version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },

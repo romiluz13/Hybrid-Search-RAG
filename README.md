@@ -13,7 +13,7 @@ Your text, vectors, graph, conversations and memories live in one database. Mong
 You need Python 3.12 or later, Docker, and a Voyage AI key from Atlas or [voyageai.com](https://www.voyageai.com).
 
 ```bash
-pip install "mongodb-hybridrag>=1.0.0rc1"
+pip install mongodb-hybridrag
 export VOYAGE_API_KEY=...
 
 mkdir docs && printf '# VPN errors\n\n## KX-4480\n\nThe account is locked after five failed sign-ins. Wait 30 minutes.\n' > docs/vpn-errors.md
@@ -100,6 +100,6 @@ Hybrid search helps most when people look up exact names. On natural questions a
 - [Moving from 0.4.0](docs/migration.md): 1.0 is a rewrite, and you ingest again
 - [Contributing](CONTRIBUTING.md) and [changes](CHANGELOG.md)
 
-Status: release candidate for 1.0. Automated embedding depends on your MongoDB deployment. With `EMBEDDING=client` you need only Search and Vector Search on MongoDB 8.0 or later. We test on 9.0.9.
+Automated embedding depends on your MongoDB deployment. With `EMBEDDING=client` you need only Search and Vector Search on MongoDB 8.0 or later. We test on 9.0.9 with Python 3.12 and 3.14. Not tested yet: the Claude API, native `$rerank` and other features that need an Atlas cluster, and scanned PDFs through Docling.
 
 [Apache 2.0](LICENSE)
