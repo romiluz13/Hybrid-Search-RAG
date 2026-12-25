@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from hybridrag import FilterError
+from hybridrag import ConfigError, FilterError
 
 
 async def test_an_ingested_text_can_be_found_with_its_source(rag):
@@ -123,3 +123,11 @@ async def test_one_broken_file_does_not_stop_the_others(rag, tmp_path):
     results = {r.source: r for r in await rag.ingest(tmp_path)}
     assert results["bad.pdf"].status == "failed" and results["bad.pdf"].error
     assert results["good.txt"].status == "ready"
+
+
+async def test_native_reranking_is_refused_where_the_server_lacks_it(rag):
+    await rag.ingest_text("Prime the pump.", source="p")
+    with pytest.raises(ConfigError, match='rerank="api"'):
+        await rag.search("pump", rerank="native")
+    with pytest.raises(ValueError, match="rerank"):
+        await rag.search("pump", rerank="magic")

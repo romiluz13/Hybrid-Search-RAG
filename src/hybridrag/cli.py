@@ -11,7 +11,7 @@ import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import typer
 from pydantic import ValidationError
@@ -325,12 +325,8 @@ def evaluate_command(
     as_json: AsJson = False,
 ) -> None:
     """Measure search quality on your own questions (JSON lines with query and relevant)."""
-    modes: list[types.Mode] = mode or ["vector", "text", "hybrid"]
-    report = _run(
-        lambda rag: evaluate.evaluate(
-            rag, evaluate.load(questions), mode or ("vector", "text", "hybrid"), k
-        )
-    )
+    modes = cast(list[types.Mode], mode or ["vector", "text", "hybrid"])
+    report = _run(lambda rag: evaluate.evaluate(rag, evaluate.load(questions), modes, k))
     if as_json:
         typer.echo(json.dumps(report, indent=2))
         return

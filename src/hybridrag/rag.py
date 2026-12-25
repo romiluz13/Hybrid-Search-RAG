@@ -255,6 +255,8 @@ class HybridRAG:
         if not 1 <= k <= 200:
             raise ValueError("k must be between 1 and 200")
         rerank = rerank or self.settings.rerank
+        if rerank not in ("off", "api", "native"):
+            raise ValueError("rerank must be off, api or native")
         conditions = self._conditions(filter)
         depth = min(max(candidates, k * 2), 1000)
         with tracer.start_as_current_span(

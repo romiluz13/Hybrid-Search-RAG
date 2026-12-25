@@ -4,7 +4,7 @@
 
 Check [what was removed](#removed) first. If you depend on something with no replacement, stay on 0.4.0.
 
-This guide covers the Python library and its settings. It does not cover the command line, HTTP API or UI.
+The [command line](#command-line) and the [REST API](guide.md#rest-api) changed too.
 
 ## Steps
 
@@ -38,7 +38,7 @@ Notes:
 
 - You need MongoDB with Search: Atlas or a local deployment that includes it.
 - By default MongoDB creates the embeddings (`EMBEDDING=auto`). To create them in the library, set `EMBEDDING=client` and `VOYAGE_API_KEY`.
-- `ensure_indexes()` refuses a database that holds 0.x collections. Do not rely on that check to catch every old database. Use a new name.
+- `hybridrag setup` and `ensure_indexes()` refuse a database that holds 0.x collections.
 - A source is named by its path relative to the folder you pass to `ingest()`. Ingesting the same name again replaces it, also when it comes from another folder.
 - `.docx`, `.pptx` and `.xlsx` need the extra: `mongodb-hybridrag[docling]`.
 
@@ -99,6 +99,21 @@ The word `hybrid` changed meaning. In 0.4.0 it was a knowledge graph mode. In 1.
 | `global` | no equivalent; stay on 0.4.0 |
 | `bypass` | call your LLM directly |
 
+## Command line
+
+Run `hybridrag --help` for all commands.
+
+| 0.4.0 | 1.0 |
+|---|---|
+| `hybridrag query "..."` | `hybridrag ask "..."`, or `hybridrag search "..."` for passages |
+| `hybridrag chat` | `hybridrag ask "..." --session my-chat` |
+| `hybridrag ingest <path>` | unchanged |
+| `hybridrag ingest-url` | fetch the page yourself, then `hybridrag ingest` |
+| `hybridrag init` | copy `.env.example` to `.env`, then `hybridrag up` or `hybridrag setup` |
+| `hybridrag status`, `hybridrag index list` | `hybridrag doctor` |
+| `hybridrag index create` | `hybridrag setup` |
+| `hybridrag benchmark` | `hybridrag eval` |
+
 ## Removed
 
 | Removed | What to do instead |
@@ -115,5 +130,6 @@ The word `hybrid` changed meaning. In 0.4.0 it was a knowledge graph mode. In 1.
 | `clear_conversation(session_id)` | delete that session's records from `rag.db["messages"]` |
 | `TAVILY_API_KEY` web crawling | crawl with your own tool, then `ingest_text()` |
 | Audio transcription during ingestion | transcribe first, then `ingest_text()` |
-| `RAGEvaluator`, `run_evaluation` | run your own evaluation over `search()` and `ask()`, or stay on 0.4.0 |
+| `RAGEvaluator`, `run_evaluation` (RAGAS answer metrics) | `hybridrag eval` measures search quality. For answer metrics, run your own tool over `ask()` |
+| The Ollama-compatible server and the Chainlit chat | the web page of `hybridrag serve`, or the MCP server |
 | Langfuse (`LANGFUSE_*`) | the library emits OpenTelemetry spans; configure your own exporter |

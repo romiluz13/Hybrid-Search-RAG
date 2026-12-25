@@ -66,7 +66,7 @@ def read(path: Path) -> str:
         return "".join(parser.out)
     if suffix == ".pdf" or suffix in OFFICE:
         try:
-            from docling.document_converter import DocumentConverter
+            from docling.document_converter import DocumentConverter  # ty: ignore[import-not-found]
         except ImportError:
             if suffix in OFFICE:
                 raise ConfigError(

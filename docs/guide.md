@@ -1,0 +1,191 @@
+# Guide
+
+- [Ingest](#ingest)
+- [Search](#search)
+- [Filters](#filters)
+- [Tenants](#tenants)
+- [Answers and the agent](#answers-and-the-agent)
+- [The graph](#the-graph)
+- [Memory](#memory)
+- [REST API](#rest-api)
+- [MCP server](#mcp-server)
+- [Measure your own search quality](#measure-your-own-search-quality)
+- [Settings](#settings)
+- [Run it in production](#run-it-in-production)
+
+## Ingest
+
+```python
+results = await rag.ingest("docs/", metadata={"team": "platform"})
+result = await rag.ingest_text("Any text or Markdown.", source="notes/today")
+```
+
+`source` names a document. Ingesting the same source again replaces it, and unchanged content is skipped. Each result has a status:
+
+| Status | Meaning |
+|---|---|
+| `ready` | Both search indexes can find every chunk. This was checked, not assumed |
+| `unchanged` | Same content, metadata and settings as before |
+| `indexing` | Not searchable within `READY_TIMEOUT` seconds. The previous version stays visible. Ingest again to finish |
+| `busy` | Another process is ingesting this source |
+| `failed` | See `error`. The previous version stays visible |
+
+Built in: Markdown, text, HTML, and PDFs with a text layer. Install `mongodb-hybridrag[docling]` for scans, Word, PowerPoint and Excel.
+
+## Search
+
+```python
+hits = await rag.search("rotate an API key", k=5, mode="hybrid")
+```
+
+| Mode | Finds | Use it for |
+|---|---|---|
+| `hybrid` | Meaning and words, merged by MongoDB with `$rankFusion` | The default |
+| `vector` | Meaning | Questions in natural language |
+| `text` | Words, with BM25 | Exact identifiers and codes |
+| `graph` | Hybrid results plus passages connected to them through named things | Questions that span documents. Needs `graph=True` at ingest |
+
+Each hit has `ranks`, the place each method gave it, so you can see why it is there.
+
+Options: `fusion="score"` merges with `$scoreFusion`. `vector_weight` sets the balance. `rerank="api"` reorders the candidates with `rerank-3`. `rerank="native"` uses MongoDB's `$rerank` stage, which needs an Atlas cluster and is a preview feature. If native reranking is not available you get an error, never a silent change of method.
+
+## Filters
+
+Declare the metadata fields you filter on, then run `hybridrag setup`:
+
+```
+FILTER_FIELDS=team,year
+```
+
+```python
+await rag.search("budget", filter={"year": {"$gte": 2025}, "team": {"$in": ["finance", "legal"]}})
+```
+
+Operators: `$eq`, `$ne`, `$in`, `$nin`, `$gt`, `$gte`, `$lt`, `$lte`, `$and`, `$or`. Filters run inside both search indexes, so a narrow filter still returns full results. An undeclared field raises an error that names it.
+
+## Tenants
+
+```python
+acme = rag.scoped(tenant="acme")
+await acme.ingest("contracts/")
+await acme.ask("When does the lease end?")
+```
+
+A scoped view adds its fields to every read, stamps them on every write, and makes them part of each document's identity. This covers search, the graph, the agent's tools, memory and history. The field must be in `FILTER_FIELDS`. Create the scope from your own sign-in, not from user input.
+
+`rag.scoped(workspace="staging")` separates whole knowledge bases inside one database.
+
+## Answers and the agent
+
+```python
+answer = await rag.ask("How do I rotate a key?")
+answer.text, answer.citations, answer.sources, answer.removed_citations
+```
+
+The model may only cite numbered sources. The code checks each citation, removes any that points at nothing, and reports it in `removed_citations`. This proves that a cited source exists and was given to the model. It does not prove that the source supports the sentence.
+
+`rag.agent(...)` lets the model choose its own searches, read around a passage and follow the graph, for at most `max_steps` rounds. Its tools only read. `answer.steps` lists what it did.
+
+`rag.stream(...)` and `rag.stream_agent(...)` yield text, then one `Answer`. Pass `session="any-id"` to continue a conversation and `user="any-id"` to use what you remembered about someone.
+
+Models: Claude (`claude-sonnet-5-6` unless you set `LLM_MODEL`), or any OpenAI-compatible endpoint. For your own client, pass an object with the two methods of `hybridrag.llm.LLM`.
+
+## The graph
+
+```python
+await rag.ingest("docs/", graph=True)
+await rag.neighbors("Payments API")
+await rag.search("what breaks if Lyra is down?", mode="graph")
+```
+
+With `graph=True` a model reads each new chunk once and extracts relations such as "Orion depends on Lyra". Searches walk them with `$graphLookup`. This costs one model call per new chunk, and quality depends on the model, so try it on your own questions first.
+
+## Memory
+
+```python
+await rag.remember("Prefers metric units", user="dana")
+await rag.recall("units", user="dana")
+```
+
+A memory can be recalled as soon as `remember` returns. `MESSAGE_TTL_DAYS` deletes old conversation messages.
+
+## REST API
+
+`hybridrag serve` starts it on http://127.0.0.1:8000, with a web page at `/`.
+
+| Call | Does |
+|---|---|
+| `POST /api/search` | `{"query", "mode", "k", "filter", "fusion"}`, returns hits |
+| `POST /api/ask` | `{"question", "agent", "session", "user", "mode", "filter"}`, streams `text` events, then `answer` or `error` |
+| `GET /api/documents` | Lists documents |
+| `POST /api/documents` | Uploads `files`, with optional JSON `metadata` |
+| `DELETE /api/documents?source=` | Deletes one document |
+| `GET /api/health` | 200 when every index can be queried, otherwise 503 with the reason |
+
+Without a key, the API only answers to this machine and refuses to start on a public address. Set `HYBRIDRAG_API_KEY` for one key, or bind keys to tenants:
+
+```
+HYBRIDRAG_API_KEYS={"key-for-acme": {"tenant": "acme"}, "key-for-globex": {"tenant": "globex"}}
+```
+
+Send it as `Authorization: Bearer <key>`. `session` and `user` are names, not secrets: everyone who holds the same key can use them.
+
+## MCP server
+
+```bash
+claude mcp add hybridrag -- hybridrag mcp
+```
+
+It gives an agent `search`, `read_chunk`, `graph_neighbors`, `list_documents` and `recall`. All of them only read. `hybridrag mcp --allow-writes ./knowledge` adds `ingest` (only from that folder), `delete_document` and `remember`.
+
+## Measure your own search quality
+
+Write one question per line with the sources that answer it, then compare modes:
+
+```json
+{"query": "how long is annual leave", "relevant": ["annual-leave.md"]}
+```
+
+```bash
+hybridrag eval questions.jsonl
+```
+
+Thirty real questions tell you more than any public benchmark.
+
+## Settings
+
+Read from the environment or `.env`. Run `hybridrag setup` after changing one marked with *.
+
+| Setting | Default | |
+|---|---|---|
+| `MONGODB_URI` | the local database of `hybridrag up` | |
+| `MONGODB_DATABASE` | `hybridrag` | |
+| `WORKSPACE` | `default` | |
+| `EMBEDDING` * | `auto` | `auto`: MongoDB creates embeddings. `client`: this library does |
+| `EMBEDDING_MODEL` * | `voyage-4-large`, or `voyage-context-4` for `client` | |
+| `VOYAGE_API_KEY` | | Needed for `client` embeddings, `rerank="api"` and `hybridrag up` |
+| `VOYAGE_BASE_URL` | chosen from the key | |
+| `FILTER_FIELDS` * | | Metadata fields you can filter on |
+| `TEXT_ANALYZER` * | `lucene.english` | Use `lucene.standard` for other languages |
+| `VECTOR_WEIGHT` | `0.9` | Balance of hybrid search |
+| `RERANK`, `RERANK_MODEL` | `off`, `rerank-3` | `off`, `api` or `native` |
+| `LLM_PROVIDER`, `LLM_MODEL` | chosen from the keys | `anthropic` or `openai` |
+| `LLM_REASONING_EFFORT` | | Passed to OpenAI-compatible endpoints |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | | |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | | |
+| `GRAPH` | `false` | Extract relations on every ingest |
+| `CHUNK_CHARS` | `2000` | Largest chunk, in characters |
+| `READY_TIMEOUT` | `120` | Seconds to wait until new content is searchable |
+| `MESSAGE_TTL_DAYS` * | | Delete conversation messages after this many days |
+| `HYBRIDRAG_API_KEY`, `HYBRIDRAG_API_KEYS` | | See [REST API](#rest-api) |
+
+After you change `EMBEDDING` or `EMBEDDING_MODEL`, ingest your documents again.
+
+## Run it in production
+
+- **Database.** Use an Atlas cluster and set `MONGODB_URI`. The library needs three search indexes. Automated embedding depends on your cluster; if `hybridrag setup` reports that it is missing, set `EMBEDDING=client`.
+- **Role.** The built-in `readWrite` role on this one database covers all the library does, search indexes included. See the access control section of [createSearchIndexes](https://www.mongodb.com/docs/manual/reference/command/createSearchIndexes/).
+- **Setup.** Run `hybridrag setup` once per deployment. The library never creates indexes on its own.
+- **Interrupted ingests.** `hybridrag doctor` checks the indexes and cleans up. It exits with 1 when something needs attention.
+- **Tracing.** The library writes OpenTelemetry spans named `hybridrag.search`, `hybridrag.ingest` and `hybridrag.answer`. They hold counts and modes, never your text. Configure an exporter in your application to see them.
+- **Containers.** `docker compose up --build` starts MongoDB, the indexes and the API. The local database image is meant for development and tests, not production.

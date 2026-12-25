@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0rc1] - 2026-12-25
+
+A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you upgrade: the API changed and documents must be ingested again.
+
+### Added
+
+- Automated embeddings, `$rankFusion`, `$scoreFusion` and filtered `$graphLookup`, tested on MongoDB 9.0.9.
+- Ingests that replace a document in one step, and report `ready` only when both indexes can find it.
+- One filter language for every search mode, and scoped views that limit reads and writes to a tenant.
+- Answers whose citations are checked in code, an agent with read-only tools, and long-term memory.
+- An MCP server, a web page, `hybridrag up`, `hybridrag doctor` and `hybridrag eval`.
+- API keys bound to tenants. Without a key the API only answers to its own machine.
+
+### Changed
+
+- Python 3.12 or later.
+- `hybrid` now means vector plus text search. It was a graph mode in 0.4.0.
+- Reranking is off by default.
+
+### Removed
+
+- The bundled LightRAG engine and what depended on it. The migration guide lists each capability and its replacement.
+
+### Fixed
+
+- Re-ingesting a changed file left the old text searchable, and a deleted document could come back.
+
 ## [0.4.0] - 2026-08-19
 
 ### Added
