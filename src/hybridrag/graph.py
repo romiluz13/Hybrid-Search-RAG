@@ -91,7 +91,7 @@ def _walk(start: Any, depth: int, where: Where, limit: int) -> list[dict[str, An
         },
         {"$unwind": "$edge"},
         {"$replaceWith": "$edge"},
-        {"$sort": {"hops": 1, "_id": 1}},
+        {"$sort": {"hops": 1, "document_id": 1, "_id": 1}},
         {"$limit": limit},
     ]
 
@@ -114,12 +114,17 @@ async def related_chunks(
             "$group": {
                 "_id": "$chunk_id",
                 "weight": {"$sum": {"$divide": [1, {"$add": [1, "$hops"]}]}},
+                "document_id": {"$first": "$document_id"},
             }
         },
-        {"$sort": {"weight": -1, "_id": 1}},
+        {"$sort": {"weight": -1, "document_id": 1, "_id": 1}},
         {"$limit": limit},
     ]
-    order = [row["_id"] async for row in await store.relations.aggregate(pipeline)]
+    found = [row async for row in await store.relations.aggregate(pipeline)]
+    # Many chunks weigh the same. Ids change with every version, so the place in the search decides.
+    place = {chunk_id: i for i, chunk_id in enumerate(seeds)}
+    found.sort(key=lambda row: (-row["weight"], place.get(row["_id"], len(seeds))))
+    order = [row["_id"] for row in found]
     fetch = [{"$match": {"_id": {"$in": order}}}, *search.visible(where)]
     chunks = {row["_id"]: row async for row in await store.chunks.aggregate(fetch)}
     return [chunks[i] for i in order if i in chunks]
