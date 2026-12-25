@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0rc1] - 2026-12-25
+## [1.0.0] - 2026-12-25
 
 A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you upgrade: the API changed and documents must be ingested again.
 
@@ -178,7 +178,7 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| 1.0.0rc1 | 2026-12-25 | Rewrite on MongoDB 9: automated embeddings, versioned ingest, tenants, agent, memory, MCP |
+| 1.0.0 | 2026-12-25 | Rewrite on MongoDB 9: automated embeddings, versioned ingest, tenants, agent, memory, MCP |
 | 0.4.0 | 2026-08-19 | Latest-first fusion, native reranking, typed filters, index lifecycle, Automated Embedding |
 | 0.3.0 | 2025-01-20 | MongoDB 8.2 Lexical Prefilters, voyage-4-large |
 | 0.2.0 | 2025-01-10 | Native $rankFusion, Three Filter Systems |
@@ -186,8 +186,8 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 ---
 
-[Unreleased]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.0.0rc1...HEAD
-[1.0.0rc1]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.4.0...v1.0.0rc1
+[Unreleased]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.4.0...v1.0.0
 [0.4.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.1.0...v0.2.0
