@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from scripted import ScriptedLLM
 
@@ -27,6 +29,17 @@ async def test_graph_search_reaches_a_passage_that_shares_no_words_with_the_ques
     assert hits[0].source == "orion"
     assert {"orion", "lyra", "falcon"} == {h.source for h in hits}
     assert next(h for h in hits if h.source == "lyra").ranks["graph"]
+
+
+async def test_the_same_documents_give_the_same_order_every_time(rag):
+    async def ranks(n):
+        copy = await build(rag.scoped(workspace=f"{rag.workspace}-{n}"))
+        hits = await copy.search("Orion", mode="graph")
+        return [(h.source, h.ranks["graph"]) for h in hits]
+
+    first, *others = await asyncio.gather(*(ranks(n) for n in range(8)))
+    assert first[0] == ("orion", 1)
+    assert all(other == first for other in others)
 
 
 async def test_neighbors_lists_the_relations_of_a_name_and_where_they_were_found(rag):
