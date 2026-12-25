@@ -335,10 +335,15 @@ class Ingestor:
         return _Written(doc["_id"], pending["stamp"], pending["chunks"], probe["text"], vector)
 
     async def _drop_pending(self, run: str, doc: dict[str, Any]) -> dict[str, Any]:
-        await self.store.documents.update_one(
-            {"_id": doc["_id"], "run": run}, {"$unset": {"pending": ""}}
+        """Give up the pending version. Only the owner may: another process could have shown it already."""
+        ours = await self.store.documents.find_one_and_update(
+            {"_id": doc["_id"], "run": run},
+            {"$unset": {"pending": ""}},
+            return_document=ReturnDocument.AFTER,
         )
-        return {**doc, "pending": None}
+        if ours is None:
+            raise _Lost("deleted or taken over meanwhile")
+        return ours
 
     async def _searchable(self, written: Iterable[_Written]) -> Counter[str]:
         """Count what both indexes can already find of each version, until it is everything or time is up."""
@@ -456,7 +461,8 @@ class Ingestor:
             return True
         waits = (doc.get("pending") or {}).get("stamp") == stamp
         if doc.get("run") == run:
-            await self._close(run, await self._drop_pending(run, doc) if waits else doc)
+            with contextlib.suppress(_Lost):
+                await self._close(run, await self._drop_pending(run, doc) if waits else doc)
         elif not waits:
             # The lease is gone, so this version can no longer become pending.
             await self.remove([stamp])
@@ -472,13 +478,18 @@ class Ingestor:
         }
         ids = [d["_id"] async for d in s.documents.find(abandoned, {"_id": 1})]
         async with self._lease_kept(run, ids):
-            docs = [doc for i in ids if (doc := await self._claim(run, i))]
-            waiting = {}
-            for i, doc in enumerate(docs):
+            docs, waiting = [], {}
+            for i in ids:
+                if (doc := await self._claim(run, i)) is None:
+                    continue
                 if stored := await self._stored(doc):
-                    waiting[doc["_id"]] = stored
+                    waiting[i] = stored
                 elif doc.get("pending"):
-                    docs[i] = await self._drop_pending(run, doc)
+                    try:
+                        doc = await self._drop_pending(run, doc)
+                    except _Lost:
+                        continue
+                docs.append(doc)
             found = await self._searchable(waiting.values())
             for doc in docs:
                 w = waiting.get(doc["_id"])

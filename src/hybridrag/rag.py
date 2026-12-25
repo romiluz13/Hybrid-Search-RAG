@@ -348,8 +348,13 @@ class HybridRAG:
                     seeds = [row["_id"] for row in rows[:5]]
                     rows = graph.fuse(rows, await graph.related_chunks(self.store, where, seeds))
                 # If a new version was switched on meanwhile, this result may miss parts of both. Search again.
-                if not where.unfinished or not await self.store.documents.find_one(
-                    {"current_ingest_id": {"$in": where.unfinished}}, {"_id": 1}
+                versions = {(row["document_id"], row["ingest_id"]) for row in rows}
+                mixed = len(versions) > len({document for document, _ in versions})
+                if not mixed and (
+                    not where.unfinished
+                    or not await self.store.documents.find_one(
+                        {"current_ingest_id": {"$in": where.unfinished}}, {"_id": 1}
+                    )
                 ):
                     break
             if not rows:

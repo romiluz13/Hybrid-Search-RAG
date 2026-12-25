@@ -351,3 +351,21 @@ async def test_a_date_and_its_text_are_different_metadata(rag):
     day = datetime(2024, 1, 1)
     assert (await rag.ingest_text("x", source="d", metadata={"year": str(day)})).status == "ready"
     assert (await rag.ingest_text("x", source="d", metadata={"year": day})).status == "ready"
+
+
+async def test_a_run_that_wakes_before_it_drops_a_version_someone_finished_destroys_nothing(
+    rag, monkeypatch
+):
+    await rag.ingest_text(OLD, source="g")
+    timeout = rag.store.settings.ready_timeout
+    monkeypatch.setattr(rag.store.settings, "ready_timeout", 0)
+    assert (await rag.ingest_text(NEW, source="g")).status == "indexing"
+    monkeypatch.setattr(rag.store.settings, "ready_timeout", timeout)
+    reached, go = pause(monkeypatch, Ingestor, "_drop_pending")
+    slow = asyncio.create_task(rag.ingest_text(OLD, source="g"))
+    await reached.wait()
+    await expire_leases(rag)
+    assert await rag.repair() == 1
+    go.set()
+    assert (await slow).status == "busy"
+    await healthy(rag, "brass", "seven")
