@@ -87,11 +87,11 @@ nDCG@10 on MongoDB 9.0.9 with automated `voyage-4-large` embeddings. Higher is b
 
 | Questions | Words | Vectors | Hybrid (default) |
 |---|---|---|---|
-| Exact names, 300 over the Python reference | 0.817 | 0.985 | **0.995** |
-| Scientific claims, SciFact | 0.685 | **0.813** | 0.812 |
-| Health questions, NFCorpus | 0.323 | **0.424** | 0.421 |
+| Exact names, 300 over the Python reference | 0.817 | 0.986 | **0.995** |
+| Scientific claims, SciFact | 0.685 | 0.812 | **0.813** |
+| Health questions, NFCorpus | 0.322 | **0.424** | 0.423 |
 
-Hybrid search helps most when people look up exact names. On natural questions a strong embedding model does the work, and hybrid costs you almost nothing. Reproduce this with [`evals/benchmark.py`](evals/benchmark.py), or run `hybridrag eval` on your own questions.
+Hybrid search helps most when people look up exact names. On natural questions a strong embedding model does the work, and hybrid costs you nothing: differences of 0.001 are noise between runs. Reproduce this with [`evals/benchmark.py`](evals/benchmark.py), or run `hybridrag eval` on your own questions.
 
 ## Read more
 

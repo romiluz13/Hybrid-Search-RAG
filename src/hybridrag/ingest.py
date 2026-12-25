@@ -233,24 +233,30 @@ class Ingestor:
                 error=f"{len(chunks)} chunks; at most {MAX_CHUNKS} fit in one document. Split it, or raise CHUNK_CHARS",
             )
         now = datetime.now(UTC)
-        doc = await self._claim(
-            run,
-            document_id,
-            stamp,
-            {
-                "workspace": self.workspace,
-                "source": item.source,
-                "status": "indexing",
-                "metadata": item.metadata,
-                "chunks": 0,
-                "created_at": now,
-                "updated_at": now,
-            },
-        )
+        new = {
+            "workspace": self.workspace,
+            "source": item.source,
+            "status": "indexing",
+            "metadata": item.metadata,
+            "chunks": 0,
+            "created_at": now,
+            "updated_at": now,
+        }
+        doc = await self._claim(run, document_id, stamp, new)
         if doc is None:
             return IngestResult(
                 source=item.source, status="busy", error="another process is ingesting this source"
             )
+        if (
+            doc["status"] == "deleting"
+        ):  # nothing of the deleted document may live on in the new one
+            doc = await s.documents.find_one_and_update(
+                {"_id": document_id, "run": run},
+                {"$set": new, "$unset": {"title": ""}},
+                return_document=ReturnDocument.AFTER,
+            )
+            if doc is None:
+                raise _Lost("deleted or taken over meanwhile")
         if same := unchanged(doc):
             await self._close(run, await self._drop_pending(run, doc))
             return same
@@ -461,7 +467,15 @@ class Ingestor:
             {
                 "$set": {"run": run, "open": True, "status": "deleting"},
                 "$unset": dict.fromkeys(
-                    ("lease_until", "current_ingest_id", "pending", "fingerprint", "graph"), ""
+                    (
+                        "lease_until",
+                        "current_ingest_id",
+                        "pending",
+                        "fingerprint",
+                        "graph",
+                        "embedded_by",
+                    ),
+                    "",
                 ),
             },
             return_document=ReturnDocument.AFTER,

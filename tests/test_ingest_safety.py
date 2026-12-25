@@ -476,3 +476,25 @@ async def test_an_interrupted_delete_hides_nothing_else_and_can_be_finished(
     else:
         assert (await rag.ingest_text(pumps(100), source="large")).status == "ready"
     await healthy(rag)
+
+
+async def test_an_ingest_over_an_interrupted_delete_starts_a_new_document(rag, monkeypatch):
+    await rag.ingest_text(OLD, source="g", title="Secret plan", metadata={"tenant": "a"})
+
+    async def dies(*args, **kwargs):
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rag.store.chunks, "delete_many", dies)
+        with pytest.raises(asyncio.CancelledError):
+            await rag.delete("g")
+    with monkeypatch.context() as patch:
+        patch.setattr(rag.store.settings, "ready_timeout", 0)
+        waiting = await rag.ingest_text(NEW, source="g", metadata={"tenant": "b"})
+    assert waiting.status == "indexing"
+    assert await rag.scoped(tenant="a").documents() == []
+    (listed,) = await rag.scoped(tenant="b").documents()
+    assert listed.title != "Secret plan"
+    assert await rag.scoped(tenant="b").delete("g")
+    await healthy(rag)
+    assert await rag.documents() == []

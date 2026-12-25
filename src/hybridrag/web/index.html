@@ -181,7 +181,7 @@ function showAnswer(answer) {
   const nodes = [];
   let bold = false;
   // Models like to write **bold**. A pair of marks turns it on and off, also around a citation.
-  const parts = answer.text.replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, "\u0001$1\u0001").split(/\[(\d+)\]/);
+  const parts = answer.text.replace(/(?<![\w*\/])\*\*(?=[^\s*\/])([^\n]*?[^\s*\/])\*\*(?![\w*\/])/g, "\u0001$1\u0001").split(/\[(\d+)\]/);
   parts.forEach((part, i) => {
     if (i % 2 === 0) {
       part.split("\u0001").forEach((text, n) => { if (n) bold = !bold; nodes.push(bold ? el("strong", text) : text); });
