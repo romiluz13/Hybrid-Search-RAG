@@ -1,13 +1,13 @@
 """Writing documents so that readers always see one complete version.
 
-Every ingest has an id, its stamp. A chunk lists the stamps of the versions it belongs to, and its id covers
-its text and metadata, so writing a new version never changes what the old one shows. One ingest goes:
+Every version has an ingest id and owns all of its chunks and relations: nothing is shared between versions,
+and nothing is ever deleted except by the id of a version that can no longer be shown. One ingest goes:
 
-1. claim the document (a lease) and note the stamp in `stamps`, before any chunk carries it
+1. claim the document (a lease) and list the new id in `stamps`, before any row carries it
 2. embed and extract, then write chunks and relations, then save the finished version as `pending`
 3. wait until both search indexes return every chunk
 4. switch: `pending` becomes the version that readers see, in one update
-5. close: remove what no version uses, and give the lease back
+5. close: remove the versions that are neither shown nor pending, and give the lease back
 
 A process can die between any two of these. The next ingest or `repair()` reads `stamps` and `pending` and
 either completes the version or removes it.
@@ -27,10 +27,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from pymongo import DeleteOne, ReturnDocument, UpdateOne
-from pymongo.errors import DuplicateKeyError
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from .parse import Chunk, chunk, title_of
+from .parse import chunk, title_of
 from .store import TEXT_INDEX, Store
 from .types import IngestResult
 from .voyage import Embedder
@@ -40,11 +40,14 @@ BATCH_CHARS = 4_000_000
 MAX_CHUNKS = 10_000  # the most that one $vectorSearch can return, so the most that can be verified
 LEASE_SECONDS = 60
 
-Extract = Callable[[list[tuple[str, Chunk]]], Awaitable[list[dict[str, Any]]]]
+# Takes texts and returns the relations found in each.
+Extract = Callable[[list[str]], Awaitable[list[list[dict[str, Any]]]]]
 
 
 def digest(*parts: object) -> str:
-    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(parts, sort_keys=True, default=lambda v: [type(v).__name__, str(v)]).encode()
+    ).hexdigest()
 
 
 @dataclass
@@ -101,9 +104,10 @@ class Ingestor:
         gate = asyncio.Semaphore(8)
 
         async def write(item: Item) -> _Written | IngestResult:
+            stamp = uuid.uuid4().hex
             async with gate:
                 try:
-                    return await self._write(run, item, extract)
+                    return await self._write(run, stamp, item, extract)
                 except _Lost as error:
                     failed = IngestResult(source=item.source, status="busy", error=str(error))
                 except Exception as error:
@@ -111,7 +115,7 @@ class Ingestor:
                         source=item.source, status="failed", error=str(error)[:500]
                     )
                 with contextlib.suppress(Exception):  # if this fails too, repair() does it later
-                    await self._discard(run, self._document_id(item))
+                    await self._discard(run, self._document_id(item), stamp)
                 return failed
 
         async def finish(item: Item, w: _Written | IngestResult) -> IngestResult:
@@ -127,8 +131,8 @@ class Ingestor:
                 if result.searchable == w.chunks:
                     doc = await self._switch(run, w)
                     if doc is None:
-                        await self._discard(run, w.document_id)
-                        result.status, result.error = "busy", "deleted or taken over meanwhile"
+                        if not await self._discard(run, w.document_id, w.stamp):
+                            result.status, result.error = "busy", "deleted or taken over meanwhile"
                         return result
                 else:
                     doc = await self.store.documents.find_one({"_id": w.document_id, "run": run})
@@ -155,9 +159,10 @@ class Ingestor:
         async def renew() -> None:
             while True:
                 await asyncio.sleep(LEASE_SECONDS / 3)
-                await self.store.documents.update_many(
-                    {"_id": {"$in": ids}, "run": run}, {"$set": {"lease_until": self._lease()}}
-                )
+                with contextlib.suppress(PyMongoError):  # try again well before the lease ends
+                    await self.store.documents.update_many(
+                        {"_id": {"$in": ids}, "run": run}, {"$set": {"lease_until": self._lease()}}
+                    )
 
         task = asyncio.create_task(renew())
         try:
@@ -169,7 +174,11 @@ class Ingestor:
         return datetime.now(UTC) + timedelta(seconds=LEASE_SECONDS)
 
     async def _claim(
-        self, run: str, document_id: str, insert: dict[str, Any] | None = None
+        self,
+        run: str,
+        document_id: str,
+        stamp: str | None = None,
+        insert: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Take the lease, or return None while another live process holds it."""
         free = [{"lease_until": None}, {"lease_until": {"$lt": datetime.now(UTC)}}]
@@ -178,7 +187,7 @@ class Ingestor:
                 {"_id": document_id, "$or": free},
                 {
                     "$set": {"run": run, "lease_until": self._lease(), "open": True},
-                    "$addToSet": {"stamps": run},
+                    **({"$addToSet": {"stamps": stamp}} if stamp else {}),
                     **({"$setOnInsert": insert} if insert else {}),
                 },
                 upsert=insert is not None,
@@ -188,7 +197,7 @@ class Ingestor:
             return None
 
     async def _write(
-        self, run: str, item: Item, extract: Extract | None
+        self, run: str, stamp: str, item: Item, extract: Extract | None
     ) -> _Written | IngestResult:
         s, settings, document_id = self.store, self.store.settings, self._document_id(item)
         version = {
@@ -201,10 +210,12 @@ class Ingestor:
             "embedded_by": s.embedded_by,
         }
 
+        def is_this(saved: dict[str, Any]) -> bool:
+            same = saved.get("fingerprint") == version["fingerprint"]
+            return same and (extract is None or bool(saved.get("graph")))
+
         def unchanged(doc: dict[str, Any]) -> IngestResult | None:
-            if doc.get("fingerprint") != version["fingerprint"] or (
-                extract and not doc.get("graph")
-            ):
+            if not is_this(doc):
                 return None
             n = doc["chunks"]
             return IngestResult(source=item.source, status="unchanged", chunks=n, searchable=n)
@@ -225,6 +236,7 @@ class Ingestor:
         doc = await self._claim(
             run,
             document_id,
+            stamp,
             {
                 "workspace": self.workspace,
                 "source": item.source,
@@ -240,85 +252,101 @@ class Ingestor:
                 source=item.source, status="busy", error="another process is ingesting this source"
             )
         if same := unchanged(doc):
-            await s.documents.update_one(
-                {"_id": document_id, "run": run}, {"$unset": {"pending": ""}}
-            )
-            await self._close(run, {**doc, "pending": None})
+            await self._close(run, await self._drop_pending(run, doc))
             return same
+        if is_this(doc.get("pending") or {}) and (stored := await self._stored(doc)):
+            return stored
 
-        seen: Counter[str] = Counter()
-        ids = []
-        for c in chunks:
-            ids.append(digest(document_id, s.embedded_by, item.metadata, c.text, seen[c.text]))
-            seen[c.text] += 1
+        texts = [c.text for c in chunks]
         vectors: list[Any] = [None] * len(chunks)
         if self.embedder:
-            vectors = await self.embedder.embed_chunks([c.text for c in chunks])
-        relations: list[dict[str, Any]] = []
-        new: list[tuple[str, Chunk]] = []
-        if extract:
-            read = {"document_id": document_id, "graph": True}
-            known = {d["_id"] async for d in s.chunks.find(read, {"_id": 1})}
-            new = [(i, c) for i, c in zip(ids, chunks, strict=True) if i not in known]
-            try:
-                relations = await extract(new)
-            except Exception as error:
-                raise RuntimeError(f"graph extraction: {error}") from error
-
+            vectors = await self.embedder.embed_chunks(texts)
+        relations = await self._relations(doc, texts, extract) if extract else {}
         shared = {
             "workspace": self.workspace,
             "document_id": document_id,
+            "ingest_id": stamp,
             "metadata": item.metadata,
         }
-        await s.chunks.bulk_write(
+        ids = [f"{stamp}-{position}" for position in range(len(chunks))]
+        await s.chunks.insert_many(
             [
-                UpdateOne(
-                    {"_id": chunk_id},
-                    {
-                        "$set": {
-                            **shared,
-                            "source": item.source,
-                            "heading": c.heading,
-                            "text": c.text,
-                            f"positions.{run}": position,
-                            **({s.vector_path: vector} if vector else {}),
-                        },
-                        "$addToSet": {"ingest_ids": run},
-                    },
-                    upsert=True,
-                )
-                for position, (chunk_id, c, vector) in enumerate(
-                    zip(ids, chunks, vectors, strict=True)
-                )
+                {
+                    "_id": ids[position],
+                    **shared,
+                    "source": item.source,
+                    "position": position,
+                    "heading": c.heading,
+                    "text": c.text,
+                    **({"vectors": {s.embedded_by: vectors[position]}} if self.embedder else {}),
+                }
+                for position, c in enumerate(chunks)
             ],
             ordered=False,
         )
-        if relations:
-            await s.relations.bulk_write(
-                [
-                    UpdateOne({"_id": r["_id"]}, {"$set": {**r, **shared}}, upsert=True)
-                    for r in relations
-                ],
-                ordered=False,
-            )
-        if new:
-            await s.chunks.update_many(
-                {"_id": {"$in": [i for i, _ in new]}}, {"$set": {"graph": True}}
-            )
+        rows = [
+            {"_id": f"{chunk_id}-{n}", **shared, "chunk_id": chunk_id, **relation}
+            for chunk_id, text in zip(ids, texts, strict=True)
+            for n, relation in enumerate(relations.get(text, []))
+        ]
+        if rows:
+            await s.relations.insert_many(rows, ordered=False)
         saved = await s.documents.update_one(
             {"_id": document_id, "run": run},
-            {"$set": {"pending": {"stamp": run, "chunks": len(ids), **version}}},
+            {"$set": {"pending": {"stamp": stamp, "chunks": len(ids), **version}}},
         )
         if not saved.matched_count:
             raise _Lost("deleted or taken over meanwhile")
-        return _Written(document_id, run, len(ids), chunks[0].text, vectors[0])
+        return _Written(document_id, stamp, len(ids), texts[0], vectors[0])
+
+    async def _relations(
+        self, doc: dict[str, Any], texts: list[str], extract: Extract
+    ) -> dict[str, list[dict[str, Any]]]:
+        """The relations in each text. Texts that the current version already has are not extracted again."""
+        known: dict[str, list[dict[str, Any]]] = {}
+        if doc.get("graph"):
+            s, current = self.store, {"ingest_id": doc["current_ingest_id"]}
+            first: dict[str, str] = {}
+            async for c in s.chunks.find(current, {"text": 1}):
+                first.setdefault(c["text"], c["_id"])
+            known = {text: [] for text in first}
+            text_of = {chunk_id: text for text, chunk_id in first.items()}
+            fields = {"_id": 0, "chunk_id": 1, "keys": 1, "source": 1, "relation": 1, "target": 1}
+            async for r in s.relations.find(current, fields):
+                if text := text_of.get(r.pop("chunk_id")):
+                    known[text].append(r)
+        new = [text for text in dict.fromkeys(texts) if text not in known]
+        try:
+            found = await extract(new)
+        except Exception as error:
+            raise RuntimeError(f"graph extraction: {error}") from error
+        return known | dict(zip(new, found, strict=True))
+
+    async def _stored(self, doc: dict[str, Any]) -> _Written | None:
+        """The pending version, if all of it is there and this model embedded it."""
+        s, pending = self.store, doc.get("pending")
+        if not pending or pending["embedded_by"] != s.embedded_by:
+            return None
+        chunks = {"ingest_id": pending["stamp"]}
+        probe = await s.chunks.find_one(chunks)
+        if probe is None or await s.chunks.count_documents(chunks) != pending["chunks"]:
+            return None
+        vector = probe.get("vectors", {}).get(s.embedded_by)
+        return _Written(doc["_id"], pending["stamp"], pending["chunks"], probe["text"], vector)
+
+    async def _drop_pending(self, run: str, doc: dict[str, Any]) -> dict[str, Any]:
+        await self.store.documents.update_one(
+            {"_id": doc["_id"], "run": run}, {"$unset": {"pending": ""}}
+        )
+        return {**doc, "pending": None}
 
     async def _searchable(self, written: Iterable[_Written]) -> Counter[str]:
         """Count what both indexes can already find of each version, until it is everything or time is up."""
         deadline = time.monotonic() + self.store.settings.ready_timeout
         groups: list[list[_Written]] = [[]]
         for w in written:
-            if sum(g.chunks for g in groups[-1]) + w.chunks > MAX_CHUNKS:
+            full = sum(g.chunks for g in groups[-1]) + w.chunks > MAX_CHUNKS
+            if full or len(groups[-1]) == BATCH_DOCUMENTS:
                 groups.append([])
             groups[-1].append(w)
         found: Counter[str] = Counter()
@@ -340,7 +368,7 @@ class Ingestor:
                     "filter": {
                         "$and": [
                             {"workspace": {"$eq": self.workspace}},
-                            {"ingest_ids": {"$in": stamps}},
+                            {"ingest_id": {"$in": stamps}},
                         ]
                     },
                 }
@@ -354,7 +382,7 @@ class Ingestor:
                     "compound": {
                         "filter": [
                             {"equals": {"path": "workspace", "value": self.workspace}},
-                            {"in": {"path": "ingest_ids", "value": stamps}},
+                            {"in": {"path": "ingest_id", "value": stamps}},
                         ]
                     },
                 }
@@ -402,7 +430,7 @@ class Ingestor:
         """Remove what neither the current nor the pending version uses, then give the lease back."""
         waiting = (doc.get("pending") or {}).get("stamp")
         keep = [i for i in (doc.get("current_ingest_id"), waiting) if i]
-        await self._remove(doc["_id"], [i for i in doc["stamps"] if i not in keep])
+        await self.remove([i for i in doc["stamps"] if i not in keep])
         mine = {"_id": doc["_id"], "run": run}
         if not keep:
             await self.store.documents.delete_one(mine)
@@ -416,29 +444,23 @@ class Ingestor:
             },
         )
 
-    async def _remove(self, document_id: str, stamps: list[str]) -> None:
-        if not stamps:
-            return
-        s, of_document = self.store, {"document_id": document_id}
-        await s.chunks.update_many(
-            {**of_document, "ingest_ids": {"$in": stamps}},
-            {
-                "$pull": {"ingest_ids": {"$in": stamps}},
-                "$unset": {f"positions.{i}": "" for i in stamps},
-            },
-        )
-        await s.chunks.delete_many({**of_document, "ingest_ids": []})
-        left = await s.chunks.distinct("_id", of_document)
-        await s.relations.delete_many({**of_document, "chunk_id": {"$nin": left}})
+    async def remove(self, stamps: list[str]) -> None:
+        """Delete whole versions. Only call this for versions that can never be shown again."""
+        await self.store.chunks.delete_many({"ingest_id": {"$in": stamps}})
+        await self.store.relations.delete_many({"ingest_id": {"$in": stamps}})
 
-    async def _discard(self, run: str, document_id: str) -> None:
-        """Undo what this run wrote. Readers keep the version they already had."""
-        documents, mine = self.store.documents, {"_id": document_id, "run": run}
-        await documents.update_one({**mine, "pending.stamp": run}, {"$unset": {"pending": ""}})
-        if doc := await documents.find_one(mine):
-            await self._close(run, doc)
-        else:
-            await self._remove(document_id, [run])
+    async def _discard(self, run: str, document_id: str, stamp: str) -> bool:
+        """Undo what this run wrote, and return False. Returns True if another process has shown it already."""
+        doc = await self.store.documents.find_one({"_id": document_id}) or {}
+        if doc.get("current_ingest_id") == stamp:
+            return True
+        waits = (doc.get("pending") or {}).get("stamp") == stamp
+        if doc.get("run") == run:
+            await self._close(run, await self._drop_pending(run, doc) if waits else doc)
+        elif not waits:
+            # The lease is gone, so this version can no longer become pending.
+            await self.remove([stamp])
+        return False
 
     async def repair(self) -> int:
         """Complete or remove what dead processes left behind. Returns how many documents that touched."""
@@ -452,16 +474,11 @@ class Ingestor:
         async with self._lease_kept(run, ids):
             docs = [doc for i in ids if (doc := await self._claim(run, i))]
             waiting = {}
-            for doc in docs:
-                if pending := doc.get("pending"):
-                    probe = await s.chunks.find_one({"ingest_ids": pending["stamp"]}) or {}
-                    waiting[doc["_id"]] = _Written(
-                        doc["_id"],
-                        pending["stamp"],
-                        pending["chunks"],
-                        probe.get("text", "-"),
-                        probe.get("vectors", {}).get(s.embedded_by),
-                    )
+            for i, doc in enumerate(docs):
+                if stored := await self._stored(doc):
+                    waiting[doc["_id"]] = stored
+                elif doc.get("pending"):
+                    docs[i] = await self._drop_pending(run, doc)
             found = await self._searchable(waiting.values())
             for doc in docs:
                 w = waiting.get(doc["_id"])
@@ -472,54 +489,38 @@ class Ingestor:
         return len(touched | await self._sweep())
 
     async def _sweep(self) -> set[str]:
-        """Remove chunks that belong to no version, and relations that belong to no chunk."""
-        s, mine = self.store, {"$match": {"workspace": self.workspace}}
-        strays = await s.chunks.aggregate(
-            [
-                mine,
-                {
-                    "$lookup": {
-                        "from": "documents",
-                        "localField": "document_id",
-                        "foreignField": "_id",
-                        "pipeline": [{"$project": {"open": 1, "current_ingest_id": 1}}],
-                        "as": "document",
-                    }
-                },
-                {"$set": {"document": {"$first": "$document"}}},
-                {
-                    "$match": {
-                        "document.open": {"$ne": True},
-                        "$expr": {
-                            "$not": [{"$in": ["$document.current_ingest_id", "$ingest_ids"]}]
-                        },
-                    }
-                },
-                {"$project": {"document_id": 1, "ingest_ids": 1}},
-            ]
-        )
-        found = [row async for row in strays]
-        if found:
-            # A run that starts now adds its stamp, and then the chunk no longer matches.
-            await s.chunks.bulk_write(
-                [DeleteOne({"_id": r["_id"], "ingest_ids": r["ingest_ids"]}) for r in found]
+        """Remove versions that no document lists: left by a process that died after it lost the document."""
+        gone: dict[str, str] = {}
+        for rows in (self.store.chunks, self.store.relations):
+            versions = await rows.aggregate(
+                [
+                    {"$match": {"workspace": self.workspace}},
+                    {"$group": {"_id": "$ingest_id", "document_id": {"$first": "$document_id"}}},
+                    {
+                        "$lookup": {
+                            "from": "documents",
+                            "localField": "document_id",
+                            "foreignField": "_id",
+                            "pipeline": [{"$project": {"stamps": 1}}],
+                            "as": "document",
+                        }
+                    },
+                    {
+                        "$match": {
+                            "$expr": {
+                                "$not": [
+                                    {
+                                        "$in": [
+                                            "$_id",
+                                            {"$ifNull": [{"$first": "$document.stamps"}, []]},
+                                        ]
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                ]
             )
-        orphans = await s.relations.aggregate(
-            [
-                mine,
-                {
-                    "$lookup": {
-                        "from": "chunks",
-                        "localField": "chunk_id",
-                        "foreignField": "_id",
-                        "pipeline": [{"$project": {"_id": 1}}],
-                        "as": "chunk",
-                    }
-                },
-                {"$match": {"chunk": []}},
-                {"$project": {"document_id": 1}},
-            ]
-        )
-        lost = [row async for row in orphans]
-        await s.relations.delete_many({"_id": {"$in": [r["_id"] for r in lost]}})
-        return {r["document_id"] for r in found + lost}
+            gone |= {row["_id"]: row["document_id"] async for row in versions}
+        await self.remove(list(gone))
+        return set(gone.values())

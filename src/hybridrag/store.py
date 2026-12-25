@@ -80,7 +80,7 @@ class Store:
         fields = self.settings.filterable
         filters = [
             {"type": "filter", "path": p}
-            for p in ("workspace", "ingest_ids", *(f"metadata.{f}" for f in fields))
+            for p in ("workspace", "ingest_id", *(f"metadata.{f}" for f in fields))
         ]
         any_type = [{"type": t} for t in ("token", "number", "date", "boolean")]
         text = {
@@ -89,7 +89,7 @@ class Store:
                 "fields": {
                     "text": {"type": "string", "analyzer": self.settings.text_analyzer},
                     "workspace": {"type": "token"},
-                    "ingest_ids": {"type": "token"},
+                    "ingest_id": {"type": "token"},
                     "metadata": {
                         "type": "document",
                         "dynamic": False,
@@ -122,10 +122,12 @@ class Store:
         await self.documents.create_index(
             "workspace", name="unfinished", partialFilterExpression={"open": True}
         )
-        await self.chunks.create_index("document_id")
+        await self.documents.create_index("current_ingest_id")
+        await self.chunks.create_index([("workspace", ASCENDING), ("ingest_id", ASCENDING)])
+        await self.chunks.create_index("ingest_id")
         await self.relations.create_index([("workspace", ASCENDING), ("keys", ASCENDING)])
         await self.relations.create_index("chunk_id")
-        await self.relations.create_index("document_id")
+        await self.relations.create_index("ingest_id")
         await self.messages.create_index(
             [
                 ("workspace", ASCENDING),

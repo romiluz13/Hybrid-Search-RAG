@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     # Extract relations with the LLM while ingesting. Costs one model call per new chunk.
     graph: bool = False
 
-    # Automated embedding cuts a text after 32,000 tokens. At most one token per character always fits.
+    # Automated embedding cuts a text after 32,000 tokens. At one token per character this limit fits.
     chunk_chars: int = Field(default=2000, ge=200, le=30_000)
     ready_timeout: float = 120.0
     message_ttl_days: int | None = Field(default=None, ge=1)

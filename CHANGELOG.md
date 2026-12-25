@@ -24,11 +24,11 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 - Python 3.12 or later.
 - `hybrid` now means vector plus text search. It was a graph mode in 0.4.0.
-- Reranking is off by default, and results are merged by `$rankFusion` instead of `$scoreFusion`. Pass `fusion="score"` for the old behaviour.
+- Reranking is off by default, and results are merged by `$rankFusion` instead of `$scoreFusion`. `fusion="score", vector_weight=0.6, rerank="api"` comes closest to 0.4.0.
 
 ### Removed
 
-- The bundled LightRAG engine and what depended on it. The migration guide lists each capability and its replacement.
+- The bundled LightRAG engine and what depended on it. The migration guide lists the main capabilities and their replacements.
 
 ### Fixed
 
@@ -178,6 +178,7 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| 1.0.0rc1 | 2026-12-25 | Rewrite on MongoDB 9: automated embeddings, versioned ingest, tenants, agent, memory, MCP |
 | 0.4.0 | 2026-08-19 | Latest-first fusion, native reranking, typed filters, index lifecycle, Automated Embedding |
 | 0.3.0 | 2025-01-20 | MongoDB 8.2 Lexical Prefilters, voyage-4-large |
 | 0.2.0 | 2025-01-10 | Native $rankFusion, Three Filter Systems |
@@ -185,7 +186,8 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 ---
 
-[Unreleased]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.0.0rc1...HEAD
+[1.0.0rc1]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.4.0...v1.0.0rc1
 [0.4.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.1.0...v0.2.0

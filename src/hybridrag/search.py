@@ -9,8 +9,9 @@ from .filters import Where
 from .store import TEXT_INDEX, Store
 from .types import Fusion
 
-# One token of the standard analyzer: a word, or a single character of a script without spaces.
-_TOKEN = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]|\w+")
+# One token of the standard analyzer: a word, or a single character of a script without spaces, or a symbol.
+_SINGLE = r"\u2190-\u2bff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\U00010000-\U0010ffff"
+_TOKEN = re.compile(rf"[{_SINGLE}]|[^\W{_SINGLE}]+")
 MAX_TERMS = 500  # $search refuses a query with more than 1,024 terms
 
 
@@ -29,9 +30,9 @@ def vector_stage(
 
 
 def text_stages(text: str, where: Where, limit: int) -> list[dict[str, Any]]:
-    terms = list(dict.fromkeys(_TOKEN.findall(text)))
+    terms = _TOKEN.findall(text)
     if len(terms) > MAX_TERMS:
-        text = " ".join(terms[:MAX_TERMS])
+        text = " ".join(list(dict.fromkeys(terms))[:MAX_TERMS])
     return [
         {
             "$search": {
@@ -89,13 +90,6 @@ def visible(where: Where) -> list[dict[str, Any]]:
     Search indexes lag a moment behind the collection. Matching again here means a chunk that was just
     deleted, replaced or moved to another tenant is never returned.
     """
-    current = "$document.current_ingest_id"
-    position = {
-        "$filter": {
-            "input": {"$objectToArray": "$positions"},
-            "cond": {"$eq": ["$$this.k", current]},
-        }
-    }
     return [
         {"$match": where.mql()},
         {
@@ -108,14 +102,9 @@ def visible(where: Where) -> list[dict[str, Any]]:
             }
         },
         {"$set": {"document": {"$first": "$document"}}},
-        {"$match": {"$expr": {"$in": [current, "$ingest_ids"]}}},
-        {
-            "$set": {
-                "title": "$document.title",
-                "position": {"$first": {"$map": {"input": position, "in": "$$this.v"}}},
-            }
-        },
-        {"$project": {"vectors": 0, "document": 0, "ingest_ids": 0, "positions": 0}},
+        {"$match": {"$expr": {"$eq": ["$document.current_ingest_id", "$ingest_id"]}}},
+        {"$set": {"title": "$document.title"}},
+        {"$project": {"vectors": 0, "document": 0}},
     ]
 
 

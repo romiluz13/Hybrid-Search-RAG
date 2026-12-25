@@ -208,3 +208,60 @@ async def test_views_share_one_model_client(rag, monkeypatch):
     assert views[0].llm is views[1].llm is fresh.llm
     assert made == [1]
     await fresh.close()
+
+
+@pytest.mark.parametrize("value", [{"$ne": "x"}, ["a", "b"], 1.5, None])
+def test_a_scope_is_one_plain_value(rag, value):
+    with pytest.raises(FilterError):
+        rag.scoped(tenant=value)
+
+
+async def test_a_view_cannot_write_a_value_that_only_looks_like_its_scope(rag):
+    with pytest.raises(FilterError, match="can only write"):
+        await rag.scoped(tenant=1).ingest_text("x", source="x", metadata={"tenant": True})
+
+
+@pytest.mark.parametrize(
+    "words", ["alpha beta " * 900, "\U0001f600" * 1400, "".join(map(chr, range(0x20000, 0x20BB8)))]
+)
+async def test_long_questions_of_any_script_work(rag, words):
+    await rag.ingest_text("The Zephyr pump.", source="p")
+    assert (await rag.search("zephyr " + words, mode="text"))[0].source == "p"
+
+
+async def test_a_reranker_never_gets_more_than_the_candidates(rag, monkeypatch):
+    await rag.ingest_text("Zephyr pump.", source="visible")
+    monkeypatch.setattr(rag.store.settings, "ready_timeout", 0)
+    large = "\n\n".join(f"# Part {i}\n\nZephyr pump part {i}." for i in range(120))
+    await rag.ingest_text(large, source="large")
+    monkeypatch.undo()
+    for i in range(12):
+        await rag.ingest_text(f"Zephyr note {i}.", source=f"n{i}")
+    sent = []
+
+    class Reranker:
+        async def rerank(self, query, texts):
+            sent.append(len(texts))
+            return [(i, 1.0) for i in range(len(texts))]
+
+    view = rag.scoped()
+    view._clients = {"voyage": Reranker()}
+    await view.search("Zephyr", k=5, candidates=10, rerank="api")
+    assert 5 <= sent[0] <= 10
+
+
+async def test_two_sources_with_the_same_text_are_two_documents(rag):
+    for source in ("one", "two"):
+        await rag.ingest_text("The very same text.", source=source)
+    await rag.delete("one")
+    assert [h.source for h in await rag.search("same text")] == ["two"]
+
+
+async def test_native_ranks_are_the_places_after_reranking(rag, monkeypatch):
+    await rag.ingest_text("Zephyr pump.", source="a")
+    await rag.ingest_text("Zephyr zephyr zephyr.", source="b")
+    reverse = [{"$sort": {"source": -1}}]
+    monkeypatch.setattr("hybridrag.search.native_rerank", lambda *_: reverse)
+    for mode in ("hybrid", "text", "vector"):
+        hits = await rag.search("zephyr", mode=mode, rerank="native")
+        assert [(h.source, h.ranks) for h in hits] == [("b", {"rerank": 1}), ("a", {"rerank": 2})]

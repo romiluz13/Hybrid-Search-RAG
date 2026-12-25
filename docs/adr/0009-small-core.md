@@ -13,9 +13,9 @@ Replace the engine with a core that sends MongoDB pipelines and little else.
 
 - One copy of each chunk. `workspace` is a field, not a collection prefix (replaces 0007).
 - One filter language, compiled for both search indexes (replaces 0005 and 0006).
-- A document switches versions in a single update, after its chunks are proven searchable.
+- A document switches versions in a single update, after its chunks are proven searchable. Versions share no rows. We tried sharing unchanged chunks to save embeddings, and reviews found ways for one version to change or delete what another one showed.
 - Relations have no separate entity collection: a name exists only through relations you may see.
-- No prompt registry (replaces 0004). Two prompts live next to the code that uses them.
+- No prompt registry (replaces 0004). The three prompts live next to the code that uses them.
 - Hybrid search with `$rankFusion`, weighted 0.9 to 0.1 for vectors, is the default. It beat vector search on exact names and tied elsewhere. This replaces the `$scoreFusion` default of 0008, which nothing we measured supported.
 - There is no fallback that merges results in client code (amends 0001).
 - The Voyage models are used with 1,024 dimensions. Other sizes need your own `Embedder` (amends 0002).

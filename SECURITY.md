@@ -21,12 +21,6 @@ Instead, please report security vulnerabilities by emailing:
 
 **security@mongodb.com**
 
-Or use GitHub's private vulnerability reporting:
-
-1. Go to the [Security tab](../../security) of this repository
-2. Click "Report a vulnerability"
-3. Fill out the form with details
-
 ### What to Include
 
 Please include as much of the following information as possible:

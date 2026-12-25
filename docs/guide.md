@@ -30,7 +30,7 @@ result = await rag.ingest_text("Any text or Markdown.", source="notes/today")
 | `busy` | Another process is ingesting this source |
 | `failed` | See `error`. The previous version stays visible |
 
-A source is named by its path inside the folder you ingest, or by its file name if you ingest one file. To keep names stable, say where they start: `rag.ingest("docs/api/keys.md", base="docs")`, or `--base docs` on the command line. Files you remove from disk stay in the knowledge base until you delete them.
+A source is named by its path inside the folder you ingest, or by its file name if you ingest one file. To keep names stable, say where they start: `rag.ingest("docs/api/keys.md", base="docs")`, or `--base docs` on the command line. Files of other types in a folder are skipped without a message. Files you remove from disk stay in the knowledge base until you delete them.
 
 ```python
 await rag.documents()              # id, source, title, status, chunks, metadata
@@ -38,7 +38,7 @@ await rag.delete("api/keys.md")    # or delete(id=...) when tenants share a name
 await rag.read(hit.chunk_id)       # a passage with its neighbours
 ```
 
-One document can have at most 10,000 chunks. Changing its metadata writes and embeds its chunks again, so a new version can never change what readers of the old one see.
+One document can have at most 10,000 chunks. A changed file or changed metadata makes a new version with its own chunks, which are embedded again. Relations of text that did not change are kept.
 
 Built in: Markdown, text, HTML, and PDFs with a text layer. Install `mongodb-hybridrag[docling]` for scans, Word, PowerPoint and Excel.
 
@@ -57,7 +57,7 @@ hits = await rag.search("rotate an API key", k=5, mode="hybrid")
 
 Each hit has `ranks`, the place each method gave it, so you can see why it is there. With `rerank="native"` you get the place after reranking instead.
 
-Options: `fusion="score"` merges with `$scoreFusion`. `vector_weight` sets the balance. `rerank="api"` reorders the candidates with `rerank-3`. `rerank="native"` uses MongoDB's `$rerank` stage, which needs an Atlas cluster and is a preview feature. It does not combine with `graph`. If native reranking is not available you get an error, never a silent change of method.
+Options: `fusion="score"` merges with `$scoreFusion`, which needs MongoDB 8.3 or later. `vector_weight` sets the balance. `rerank="api"` reorders the candidates with `rerank-3`. `rerank="native"` uses MongoDB's [`$rerank`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/rerank/) stage. It needs Atlas with MongoDB 9.0 or later, a dedicated cluster (M10 or larger) for `rerank-3`, and Native Reranking switched on in the project settings. We could not test it on Atlas. It does not combine with `graph`. If native reranking is not available you get an error, never a silent change of method.
 
 ## Filters
 
@@ -100,7 +100,7 @@ The model may only cite numbered sources. The code checks each citation, removes
 
 `rag.stream(...)` and `rag.stream_agent(...)` yield text, then one `Answer`. The streamed text is raw; only the `Answer` has been checked. Pass `session="any-id"` to continue a conversation and `user="any-id"` to use what you remembered about someone.
 
-Models: Claude (`claude-sonnet-5-6` unless you set `LLM_MODEL`), or any OpenAI-compatible endpoint. `answer.model` says which model replied. If a Claude safety check declines a request, the API can retry it on another Claude model, and you see that here.
+Models: Claude (`claude-sonnet-5-6` unless you set `LLM_MODEL`), or any OpenAI-compatible endpoint. If keys for both are set, Claude is used; `LLM_PROVIDER=openai` changes that. `answer.model` says which model replied. If a Claude safety check declines a request, the API can retry it on another Claude model, and you see that here.
 
 For your own client, pass an object with the two methods of `hybridrag.llm.LLM`.
 
@@ -131,7 +131,7 @@ A memory can be recalled as soon as `remember` returns. `forget(memory.id, user=
 |---|---|
 | `POST /api/search` | `{"query", "mode", "k", "filter", "fusion"}`, returns hits |
 | `POST /api/ask` | `{"question", "session", "user", "mode", "filter"}`, or `"agent": true` without mode and filter. Streams `text` events, then `answer` or `error` |
-| `GET /api/documents` | Lists documents |
+| `GET /api/documents` | Lists the first 1,000 documents by name |
 | `POST /api/documents` | Uploads `files`, with optional JSON `metadata` |
 | `DELETE /api/documents` | Deletes one document, by `?source=` or `?id=` |
 | `GET /api/health` | 200 when every index can be queried, otherwise 503 with the reason. Needs the key too, if you set one |
@@ -154,7 +154,7 @@ Send it as `Authorization: Bearer <key>`. `session` and `user` are names, not se
 claude mcp add hybridrag -- hybridrag mcp
 ```
 
-It gives an agent `search`, `read_chunk`, `graph_neighbors`, `list_documents` and `recall`. All of them only read. `hybridrag mcp --allow-writes ./knowledge` adds `ingest`, which reads only that folder, and also `delete_document` and `remember`, which can change anything in the workspace.
+It gives an agent `search`, `read_chunk`, `graph_neighbors`, `list_documents` and `recall`. All of them only read. `list_documents` shows the first 200. `hybridrag mcp --allow-writes ./knowledge` adds `ingest`, which reads only that folder, and also `delete_document` and `remember`, which can change anything in the workspace.
 
 ## Measure your own search quality
 
@@ -192,7 +192,7 @@ Read from the environment or `.env`. Run `hybridrag setup` after changing one ma
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | | |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | | |
 | `GRAPH` | `false` | Extract relations on every ingest |
-| `CHUNK_CHARS` | `2000` | Largest passage in characters, without its heading. At most 30,000, so automated embedding never has to cut one |
+| `CHUNK_CHARS` | `2000` | Largest passage in characters, without its heading. At most 30,000, so automated embedding almost never has to cut one |
 | `READY_TIMEOUT` | `120` | Seconds to wait until new content is searchable |
 | `MESSAGE_TTL_DAYS` * | | Delete conversation messages after this many days |
 | `HYBRIDRAG_API_KEY`, `HYBRIDRAG_API_KEYS` | | See [REST API](#rest-api) |
@@ -201,17 +201,17 @@ If you switch to `client` embeddings or change their model, run `hybridrag setup
 
 ## Run it in production
 
-- **Database.** Use an Atlas cluster and set `MONGODB_URI`. The library needs three search indexes. Automated embedding depends on your cluster; if `hybridrag setup` reports that it is missing, set `EMBEDDING=client`.
+- **Database.** Use an Atlas cluster and set `MONGODB_URI`. The library needs three search indexes. Automated embedding depends on your cluster; if `hybridrag setup` reports that it is missing, set `EMBEDDING=client`. On M10 and larger it also needs [storage auto-scaling](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/).
 - **Role.** The built-in `readWrite` role on this one database covers all the library does:
 
   | Task | Privilege actions |
   |---|---|
-  | Ingest, delete, memory | `find`, `insert`, `update`, `remove` |
-  | Search and answers | `find` |
-  | `hybridrag setup` | `createCollection`, `createIndex`, `dropIndex`, `listCollections`, `listIndexes`, `createSearchIndexes`, `updateSearchIndex`, `dropSearchIndex`, `listSearchIndexes` |
+  | Ingest, delete, memory | `find`, `insert`, `update`, `remove`, `listSearchIndexes` |
+  | Search and answers | `find`, `listSearchIndexes`, and `insert` to save a conversation |
+  | `hybridrag setup` | `find`, `insert`, `update`, `createCollection`, `createIndex`, `dropIndex`, `listCollections`, `listIndexes`, `createSearchIndexes`, `updateSearchIndex`, `dropSearchIndex`, `listSearchIndexes` |
 
   [All of them are part of `readWrite`](https://www.mongodb.com/docs/manual/reference/built-in-roles/#mongodb-authrole-readWrite).
 - **Setup.** Run `hybridrag setup` once per deployment. The library never creates indexes on its own.
-- **Interrupted ingests.** `hybridrag doctor` checks the indexes, completes ingests that were cut off and removes what cannot be completed. It exits with 1 when something needs attention.
+- **Interrupted ingests.** `hybridrag doctor` checks the indexes, completes ingests that were cut off and removes what cannot be completed. It works on one `WORKSPACE`, so run it once for each. It exits with 1 when something needs attention.
 - **Tracing.** The library writes OpenTelemetry spans named `hybridrag.search`, `hybridrag.ingest` and `hybridrag.answer`. They hold counts and modes, never your text. Configure an exporter in your application to see them.
-- **Containers.** `docker compose up --build` starts MongoDB, the indexes and the API, with the settings in `.env`. The local database image is meant for development and tests, not production.
+- **Containers.** `docker compose up --build` starts MongoDB, the indexes and the API, with the settings in `.env`. It needs `VOYAGE_API_KEY` and `HYBRIDRAG_API_KEY` there. Inside a container `127.0.0.1` is the container itself, so a model on your own machine needs another address in `OPENAI_BASE_URL`. The local database image is meant for development and tests, not production.

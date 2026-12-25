@@ -11,7 +11,9 @@ from .config import Settings
 from .types import ConfigError
 
 DIMENSIONS = 1024
-_BATCH_CHARS = 120_000
+# The API reads up to 32,000 tokens of context per request, and 120,000 tokens of separate texts.
+# At most one token per character almost always holds, in any language.
+_CONTEXT_CHARS, _BATCH_CHARS = 30_000, 120_000
 
 
 class Embedder(Protocol):
@@ -87,8 +89,9 @@ class Voyage:
     async def embed_chunks(self, chunks: list[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
         batch: list[str] = []
+        most = _CONTEXT_CHARS if "context" in self.model else _BATCH_CHARS
         for chunk in chunks:
-            if batch and (sum(map(len, batch)) + len(chunk) > _BATCH_CHARS or len(batch) == 500):
+            if batch and (sum(map(len, batch)) + len(chunk) > most or len(batch) == 500):
                 vectors += await self._embed(batch, "document")
                 batch = []
             batch.append(chunk)

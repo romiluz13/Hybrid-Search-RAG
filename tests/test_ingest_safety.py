@@ -6,7 +6,10 @@ import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from pymongo.errors import AutoReconnect
 from scripted import ScriptedLLM
+
+from hybridrag.ingest import Ingestor
 
 OLD = "# Guide\n\nThe hinge is made of brass.\n\n# Price\n\nIt costs five coins."
 NEW = "# Guide\n\nThe hinge is made of brass.\n\n# Price\n\nIt costs seven coins."
@@ -121,7 +124,7 @@ async def expire_leases(rag):
 @pytest.mark.parametrize("recover", ["repair", "ingest"])
 async def test_a_process_that_dies_right_after_the_switch_loses_nothing(rag, monkeypatch, recover):
     await rag.ingest_text(OLD, source="g")
-    monkeypatch.setattr(rag.store.chunks, "update_many", dies)
+    monkeypatch.setattr(rag.store.chunks, "delete_many", dies)
     with pytest.raises(asyncio.CancelledError):
         await rag.ingest_text(NEW, source="g")
     monkeypatch.undo()
@@ -156,7 +159,7 @@ async def test_relations_that_could_not_be_saved_are_found_after_the_next_ingest
     async def down(*_, **__):
         raise RuntimeError("connection lost")
 
-    monkeypatch.setattr(rag.store.relations, "bulk_write", down)
+    monkeypatch.setattr(rag.store.relations, "insert_many", down)
     with contextlib.suppress(RuntimeError):
         await rag.ingest_text("Orion depends on Lyra.", source="o", graph=True)
     monkeypatch.undo()
@@ -221,3 +224,130 @@ async def test_repair_removes_what_a_dead_delete_left_behind(rag, monkeypatch):
     monkeypatch.undo()
     assert await rag.repair() == 1
     assert await rag.store.relations.count_documents({"workspace": rag.workspace}) == 0
+
+
+def pause(monkeypatch, target, name):
+    """Stop one database call until `go` is set, as if this process were suspended there."""
+    real, reached, go = getattr(target, name), asyncio.Event(), asyncio.Event()
+
+    async def wait(*args, **kwargs):
+        if not reached.is_set():
+            reached.set()
+            await go.wait()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, wait)
+    return reached, go
+
+
+async def healthy(rag, *expected):
+    """What the documents say and what a search finds agree, and nothing is left behind."""
+    documents = {d.source: d.chunks for d in await rag.documents()}
+    stored = await rag.store.chunks.count_documents({"workspace": rag.workspace})
+    assert stored == sum(documents.values())
+    found = await texts(rag, "hinge brass costs coins")
+    assert all(word in found for word in expected), found
+    assert await rag.repair() == 0
+
+
+async def test_a_run_that_wakes_after_repair_finished_its_work_destroys_nothing(rag, monkeypatch):
+    reached, go = pause(monkeypatch, Ingestor, "_switch")
+    slow = asyncio.create_task(rag.ingest_text(NEW, source="g"))
+    await reached.wait()
+    await expire_leases(rag)
+    assert await rag.repair() == 1
+    go.set()
+    assert (await slow).status == "ready"
+    await healthy(rag, "brass", "seven")
+
+
+async def test_a_run_that_wakes_after_another_took_over_destroys_nothing(rag, monkeypatch):
+    reached, go = pause(monkeypatch, Ingestor, "_switch")
+    slow = asyncio.create_task(rag.ingest_text(OLD, source="g"))
+    await reached.wait()
+    await expire_leases(rag)
+    assert (await rag.ingest_text(NEW, source="g")).status == "ready"
+    go.set()
+    assert (await slow).status == "busy"
+    await healthy(rag, "brass", "seven")
+
+
+async def test_a_delete_does_not_touch_an_ingest_that_starts_meanwhile(rag, monkeypatch):
+    await rag.ingest_text(OLD, source="g")
+    reached, go = pause(monkeypatch, rag.store.chunks, "delete_many")
+    delete = asyncio.create_task(rag.delete("g"))
+    await reached.wait()
+    ingest = asyncio.create_task(rag.ingest_text(NEW, source="g"))
+    await asyncio.sleep(1)
+    go.set()
+    assert await delete
+    assert (await ingest).status == "ready"
+    await healthy(rag, "brass", "seven")
+
+
+async def test_a_delete_during_an_ingest_wins_and_leaves_nothing(rag, monkeypatch):
+    reached, go = pause(monkeypatch, Ingestor, "_switch")
+    ingest = asyncio.create_task(rag.ingest_text(NEW, source="g"))
+    await reached.wait()
+    assert await rag.delete("g")
+    go.set()
+    assert (await ingest).status == "busy"
+    await healthy(rag)
+    assert await rag.documents() == []
+
+
+async def test_an_unfinished_version_from_another_model_does_not_stop_repair(rag, monkeypatch):
+    monkeypatch.setattr(rag.store.settings, "ready_timeout", 0)
+    assert (await rag.ingest_text(NEW, source="g")).status == "indexing"
+    monkeypatch.undo()
+    await rag.store.documents.update_many(
+        {"workspace": rag.workspace}, {"$set": {"pending.embedded_by": "another_model"}}
+    )
+    assert await rag.repair() == 1
+    await healthy(rag)
+
+
+async def test_the_lease_survives_a_lost_connection(rag, monkeypatch):
+    monkeypatch.setattr("hybridrag.ingest.LEASE_SECONDS", 1.5)
+    real, failures = rag.store.documents.update_many, []
+
+    async def flaky(*args, **kwargs):
+        if not failures:
+            failures.append(1)
+            raise AutoReconnect("connection lost")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(rag.store.documents, "update_many", flaky)
+    reached, go = pause(monkeypatch, Ingestor, "_switch")
+    slow = asyncio.create_task(rag.ingest_text(NEW, source="g"))
+    await reached.wait()
+    await asyncio.sleep(3)
+    assert failures and (await rag.ingest_text(OLD, source="g")).status == "busy"
+    go.set()
+    assert (await slow).status == "ready"
+
+
+async def test_a_search_never_mixes_two_versions(rag):
+    def version(n):
+        return "\n\n".join(f"# Part {i}\n\nZephyr version{n} part {i}." for i in range(150))
+
+    await rag.ingest_text(version(0), source="g")
+    seen, done = [], asyncio.Event()
+
+    async def read():
+        while not done.is_set():
+            hits = await rag.search("zephyr", mode="text", k=200)
+            seen.append({word for h in hits for word in h.text.split() if "version" in word})
+
+    readers = [asyncio.create_task(read()) for _ in range(3)]
+    for n in (1, 2, 3):
+        assert (await rag.ingest_text(version(n), source="g")).status == "ready"
+    done.set()
+    await asyncio.gather(*readers)
+    assert len(seen) > 20 and all(len(versions) == 1 for versions in seen)
+
+
+async def test_a_date_and_its_text_are_different_metadata(rag):
+    day = datetime(2024, 1, 1)
+    assert (await rag.ingest_text("x", source="d", metadata={"year": str(day)})).status == "ready"
+    assert (await rag.ingest_text("x", source="d", metadata={"year": day})).status == "ready"

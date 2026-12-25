@@ -11,9 +11,8 @@ from typing import Any
 
 from . import search
 from .filters import Where
-from .ingest import Extract, digest
+from .ingest import Extract
 from .llm import LLM
-from .parse import Chunk
 from .store import Store
 
 SYSTEM = """Extract the relations that the text states between named things: people, teams, organizations, \
@@ -53,19 +52,16 @@ def key(name: str) -> str:
 def extractor(llm: LLM, concurrency: int = 4) -> Extract:
     gate = asyncio.Semaphore(concurrency)
 
-    async def one(chunk_id: str, chunk: Chunk) -> list[dict[str, Any]]:
+    async def one(text: str) -> list[dict[str, Any]]:
         async with gate:
-            found = (await llm.extract(SYSTEM, chunk.text, SCHEMA)).get("relations", [])
+            found = (await llm.extract(SYSTEM, text, SCHEMA)).get("relations", [])
         rows = {}
         for r in found:
             source, relation, target = (
                 str(r.get(f, "")).strip() for f in ("source", "relation", "target")
             )
             if key(source) and key(target) and relation and key(source) != key(target):
-                row_id = digest(chunk_id, key(source), relation, key(target))
-                rows[row_id] = {
-                    "_id": row_id,
-                    "chunk_id": chunk_id,
+                rows[key(source), relation, key(target)] = {
                     "keys": [key(source), key(target)],
                     "source": source,
                     "relation": relation,
@@ -73,10 +69,8 @@ def extractor(llm: LLM, concurrency: int = 4) -> Extract:
                 }
         return list(rows.values())
 
-    async def extract(chunks: list[tuple[str, Chunk]]) -> list[dict[str, Any]]:
-        return [
-            row for rows in await asyncio.gather(*(one(i, c) for i, c in chunks)) for row in rows
-        ]
+    async def extract(texts: list[str]) -> list[list[dict[str, Any]]]:
+        return await asyncio.gather(*(one(text) for text in texts))
 
     return extract
 

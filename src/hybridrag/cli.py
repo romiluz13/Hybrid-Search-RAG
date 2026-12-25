@@ -128,9 +128,10 @@ def up() -> None:
     if config and config["Image"] == IMAGE and f"VOYAGE_API_KEY={key}" in config["Env"]:
         command = ["docker", "start", CONTAINER]
     else:
-        if (
-            config
-        ):  # Another key or MongoDB version: make the container again. The data is in the volumes.
+        if subprocess.run(["docker", "pull", "--quiet", IMAGE], check=False).returncode:
+            raise _fail("Docker could not download MongoDB. The message above says why.")
+        if config:
+            # Another key or MongoDB version: make the container again. The data is in the volumes.
             subprocess.run(["docker", "stop", CONTAINER], stdout=subprocess.DEVNULL, check=False)
             subprocess.run(["docker", "rm", CONTAINER], stdout=subprocess.DEVNULL, check=False)
         command = ["docker", "run", "--detach", "--name", CONTAINER, "--hostname", CONTAINER]

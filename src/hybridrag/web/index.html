@@ -30,7 +30,8 @@ button { cursor: pointer; }
 #question::placeholder { color: var(--quiet); }
 .controls { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: center; padding: .6rem .75rem .75rem 1.1rem; }
 .controls label { white-space: nowrap; display: flex; gap: .45rem; align-items: center; font-size: .9rem; color: var(--quiet); }
-.controls select { color: var(--ink); background: var(--page); border: 1px solid var(--line); border-radius: .4rem; padding: .35rem .5rem; }
+.controls label { min-width: 0; max-width: 100%; }
+.controls select { min-width: 0; max-width: 100%; color: var(--ink); background: var(--page); border: 1px solid var(--line); border-radius: .4rem; padding: .35rem .5rem; }
 .go { margin-left: auto; background: var(--leaf); color: var(--on-leaf); border: 0; border-radius: .5rem; padding: .55rem 1.2rem; font-weight: 600; }
 .plain { background: none; border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .7rem; font-size: .9rem; }
 

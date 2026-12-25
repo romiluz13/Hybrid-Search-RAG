@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. [0009](0009-small-core.md) changed the default fusion to `$rankFusion`.
 
 ## Context
 

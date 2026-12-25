@@ -10,11 +10,13 @@ Your text, vectors, graph, conversations and memories live in one database. Mong
 
 ## Quick start
 
-You need Python 3.12, Docker, and a Voyage AI key from Atlas or [voyageai.com](https://www.voyageai.com).
+You need Python 3.12 or later, Docker, and a Voyage AI key from Atlas or [voyageai.com](https://www.voyageai.com).
 
 ```bash
-pip install --pre mongodb-hybridrag
+pip install "mongodb-hybridrag>=1.0.0rc1"
 export VOYAGE_API_KEY=...
+
+mkdir docs && printf '# VPN errors\n\n## KX-4480\n\nThe account is locked after five failed sign-ins. Wait 30 minutes.\n' > docs/vpn-errors.md
 
 hybridrag up               # MongoDB 9 with Search, and the indexes
 hybridrag ingest docs/     # Markdown, text, HTML, PDF
@@ -23,15 +25,16 @@ hybridrag search "KX-4480"
 
 ```text
 1. vpn-errors.md (VPN errors > KX-4480)  text #1, vector #1
-   VPN errors > KX-4480 The account is locked after five failed sign-ins. Wait 30 minutes or ask the help desk to unlock it.
+   VPN errors > KX-4480 The account is locked after five failed sign-ins. Wait 30 minutes.
 ```
 
 Add a model to get answers. Use Claude with `ANTHROPIC_API_KEY`, or any OpenAI-compatible endpoint, including a local one:
 
 ```bash
-export OPENAI_BASE_URL=http://127.0.0.1:11434/v1 LLM_MODEL=lfm3:1.7b
+ollama pull lfm3:1.7b
+export LLM_PROVIDER=openai OPENAI_BASE_URL=http://127.0.0.1:11434/v1 LLM_MODEL=lfm3:1.7b
 
-hybridrag ask "What does error KX-4471 mean?"
+hybridrag ask "My account is locked. What now?"
 hybridrag serve            # REST API and web page on http://127.0.0.1:8000
 ```
 
@@ -40,20 +43,24 @@ hybridrag serve            # REST API and web page on http://127.0.0.1:8000
 ## In Python
 
 ```python
+import asyncio
 from hybridrag import HybridRAG
 
-async with HybridRAG() as rag:
-    await rag.ingest("docs/", metadata={"team": "platform"})
+async def main():
+    async with HybridRAG() as rag:
+        await rag.ingest("docs/", metadata={"team": "platform"})
 
-    hits = await rag.search("rotate an API key", filter={"team": "platform"})
-    answer = await rag.ask("How do I rotate an API key?")
-    answer = await rag.agent("Which services break if Lyra is down?")
+        hits = await rag.search("locked account", filter={"team": "platform"})
+        answer = await rag.ask("My account is locked. What now?")
+        answer = await rag.agent("Which error locks an account, and for how long?")
 
-    acme = rag.scoped(tenant="acme")        # reads and writes only what belongs to acme
-    await acme.remember("Prefers metric units", user="dana")
+        acme = rag.scoped(tenant="acme")        # reads and writes only what belongs to acme
+        await acme.remember("Prefers metric units", user="dana")
+
+asyncio.run(main())
 ```
 
-Fields you filter on, such as `team` and `tenant`, are listed once in `FILTER_FIELDS`.
+Name the fields you filter on once: put `FILTER_FIELDS=team,tenant` in `.env` and run `hybridrag setup`. Every program that uses this database needs the same value.
 
 ## For your agent
 
@@ -61,7 +68,9 @@ Fields you filter on, such as `team` and `tenant`, are listed once in `FILTER_FI
 claude mcp add hybridrag -- hybridrag mcp
 ```
 
-Any MCP client can search the knowledge base, read around a passage, follow relations and recall memories. It can only read, unless you start it with `--allow-writes`.
+Settings come from the environment or from `.env` in the folder where the agent starts.
+
+Any MCP client can search the knowledge base, read around a passage, follow relations and recall memories. It can only read, unless you start it with `--allow-writes ./knowledge`.
 
 ## What you can rely on
 
@@ -78,9 +87,9 @@ nDCG@10 on MongoDB 9.0.9 with automated `voyage-4-large` embeddings. Higher is b
 
 | Questions | Words | Vectors | Hybrid (default) |
 |---|---|---|---|
-| Exact names, 300 over the Python reference | 0.817 | 0.983 | **0.995** |
+| Exact names, 300 over the Python reference | 0.817 | 0.985 | **0.995** |
 | Scientific claims, SciFact | 0.685 | **0.813** | 0.812 |
-| Health questions, NFCorpus | 0.323 | **0.424** | 0.422 |
+| Health questions, NFCorpus | 0.323 | **0.424** | 0.421 |
 
 Hybrid search helps most when people look up exact names. On natural questions a strong embedding model does the work, and hybrid costs you almost nothing. Reproduce this with [`evals/benchmark.py`](evals/benchmark.py), or run `hybridrag eval` on your own questions.
 
@@ -91,6 +100,6 @@ Hybrid search helps most when people look up exact names. On natural questions a
 - [Moving from 0.4.0](docs/migration.md): 1.0 is a rewrite, and you ingest again
 - [Contributing](CONTRIBUTING.md) and [changes](CHANGELOG.md)
 
-Status: release candidate for 1.0. Automated embedding depends on your MongoDB deployment; `EMBEDDING=client` works on any that has Vector Search.
+Status: release candidate for 1.0. Automated embedding depends on your MongoDB deployment. With `EMBEDDING=client` you need only Search and Vector Search on MongoDB 8.0 or later. We test on 9.0.9.
 
 [Apache 2.0](LICENSE)

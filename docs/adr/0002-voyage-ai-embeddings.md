@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted; model selection updated in August 2026
+Accepted. [0009](0009-small-core.md) fixes the dimensions at 1,024.
 
 ## Context
 

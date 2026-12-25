@@ -78,6 +78,13 @@ def _keys(settings: Settings) -> dict[str, dict[str, Any]]:
     return keys
 
 
+def _is_local(request: Request) -> bool:
+    try:
+        return request.client is not None and ip_address(request.client.host).is_loopback
+    except ValueError:
+        return False
+
+
 class _Gate:
     """Decides who may call before any of the body is read, and stops bodies that are too large."""
 
@@ -119,8 +126,7 @@ class _Gate:
         # No key: refuse other machines, other host names (DNS rebinding) and pages from other origins.
         origin = request.headers.get("origin")
         if (
-            not request.client
-            or not ip_address(request.client.host).is_loopback
+            not _is_local(request)
             or request.url.hostname not in LOCAL
             or (origin and urlsplit(origin).netloc != request.headers.get("host"))
         ):

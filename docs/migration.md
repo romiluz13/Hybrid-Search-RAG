@@ -2,9 +2,9 @@
 
 1.0 replaces the bundled LightRAG engine with a small core. The Python API, most settings and the database layout changed. Nothing is converted in place: you ingest your documents again into a new database.
 
-Check [what was removed](#removed) first. If you depend on something with no replacement, stay on 0.4.0.
+Check [what was removed](#removed) first. If you depend on something with no replacement, stay on 0.4.0, which gets no more security fixes.
 
-The [command line](#command-line) and the [REST API](guide.md#rest-api) changed too.
+The [command line](#command-line) and the [REST API](#rest-api) changed too.
 
 ## Steps
 
@@ -49,7 +49,7 @@ Notes:
 | `MONGODB_URI` | `MONGODB_URI` (unchanged) |
 | `MONGODB_DATABASE` | `MONGODB_DATABASE` (use a new name) |
 | `MONGODB_WORKSPACE` | `WORKSPACE` (now a field on each record, not a collection prefix) |
-| `FILTERABLE_METADATA_FIELDS`, for example `{"metadata.year": "number"}` | `FILTER_FIELDS=year,category` (no prefix, no types). Nothing is declared by default; 0.4.0 declared `category` and `year` |
+| `FILTERABLE_METADATA_FIELDS`, for example `{"metadata.year": "number"}` | `FILTER_FIELDS=year,category` (no prefix, no types; `objectId` and `uuid` filters are gone, so store those as text). Nothing is declared by default; 0.4.0 declared `category` and `year` |
 | `VECTOR_EMBEDDING_BACKEND=automated` or `client` | `EMBEDDING=auto` or `client` |
 | `AUTOMATED_EMBEDDING_MODEL`, `VOYAGE_EMBEDDING_MODEL`, `VOYAGE_CONTEXT_MODEL` | `EMBEDDING_MODEL` |
 | `VOYAGE_API_KEY`, `VOYAGE_BASE_URL` | unchanged |
@@ -67,7 +67,7 @@ Notes:
 | `create_hybridrag()`, `initialize()` | `HybridRAG()` in `async with`; `ensure_indexes()` once per database |
 | `get_settings()` | `Settings()`, passed as `HybridRAG(settings)` |
 | `insert(documents, ids, file_paths, metadata)` | `ingest_text(text, source=..., metadata=...)`, one document per call |
-| `ingest_files(folder)`, `ingest_file(path)` | `ingest(path)` |
+| `ingest_files(folder)`, `ingest_file(path)` | `ingest(path)`. JSON, YAML, CSV and the old Office formats are skipped: convert them to text and use `ingest_text` |
 | `ingest_url(url)`, `ingest_website(url)` | fetch the page yourself, then `ingest_text()` |
 | `delete_document(doc_id)` | `delete(source)` |
 | `query(q)` | `ask(q)`; returns an `Answer` (`text`, `sources`, `citations`), not a string |
@@ -107,12 +107,22 @@ Run `hybridrag --help` for all commands.
 |---|---|
 | `hybridrag query "..."` | `hybridrag ask "..."`, or `hybridrag search "..."` for passages |
 | `hybridrag chat` | `hybridrag ask "..." --session my-chat` |
-| `hybridrag ingest <path>` | unchanged |
+| `hybridrag ingest <path>` | the same, always with subfolders. Relations are only extracted with `--graph` |
 | `hybridrag ingest-url` | fetch the page yourself, then `hybridrag ingest` |
 | `hybridrag init` | copy `.env.example` to `.env`, then `hybridrag up` or `hybridrag setup` |
 | `hybridrag status`, `hybridrag index list` | `hybridrag doctor` |
 | `hybridrag index create` | `hybridrag setup` |
 | `hybridrag benchmark` | `hybridrag eval` |
+
+## REST API
+
+| 0.4.0 | 1.0 |
+|---|---|
+| `X-API-Key: <key>` | `Authorization: Bearer <key>` |
+| `/v1/query`, `/v1/query/stream` | `POST /api/ask`, or `POST /api/search` for passages |
+| `/v1/ingest`, `/v1/documents/{id}` | `POST` and `DELETE /api/documents` |
+| `/health`, `/ready` | `GET /api/health` |
+| `/v1/query/explain`, `/v1/search-indexes` | gone. Each hit has `ranks`, and `hybridrag doctor` shows the indexes |
 
 ## Removed
 

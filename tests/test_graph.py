@@ -92,3 +92,16 @@ async def test_a_failing_model_reports_the_document_and_keeps_the_rest(rag):
     assert result.status == "failed" and "model is down" in result.error
     with pytest.raises(Exception, match="LLM"):
         await rag.ingest_text("x", source="x", graph=True)
+
+
+async def test_a_walk_does_not_pass_through_a_version_that_is_not_shown_yet(rag, monkeypatch):
+    facts = {**FACTS, "Lyra uses Falcon": [("Lyra", "uses", "Falcon")]}
+    rag = rag.with_llm(ScriptedLLM(relations=facts))
+    await rag.ingest_text("Lyra uses Falcon.", source="falcon", graph=True)
+    monkeypatch.setattr(rag.store.settings, "ready_timeout", 0)
+    waiting = await rag.ingest_text("Orion depends on Lyra.", source="orion", graph=True)
+    monkeypatch.undo()
+    assert waiting.status == "indexing"
+    assert await rag.neighbors("Orion", depth=2) == []
+    await rag.repair()
+    assert len(await rag.neighbors("Orion", depth=2)) == 2

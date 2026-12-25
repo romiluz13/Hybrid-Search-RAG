@@ -1,10 +1,12 @@
 import asyncio
 import uuid
 
+import httpx
 import pytest
 from conftest import URI, WordEmbedder
 
 from hybridrag import ConfigError, HybridRAG, NotReadyError, Settings
+from hybridrag.api import create_app
 
 
 def settings(**more):
@@ -159,3 +161,17 @@ def test_a_wrong_setting_never_shows_its_value():
     with pytest.raises(ValueError, match="must start with") as error:
         Settings(_env_file=None, mongodb_uri="mongo://bob:hunter2@host/")
     assert "hunter2" not in str(error.value)
+
+
+def test_a_chunk_size_that_embedding_would_cut_is_refused():
+    with pytest.raises(ValueError, match="30000"):
+        Settings(_env_file=None, chunk_chars=60_000)
+
+
+async def test_health_is_not_ready_before_setup():
+    async with HybridRAG(settings(), embedder=WordEmbedder()) as rag:
+        transport = httpx.ASGITransport(app=create_app(rag))
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as http:
+            reply = await http.get("/api/health")
+    assert reply.status_code == 503 and reply.json()["ready"] is False
+    assert reply.json()["indexes"]["chunks_text"]["status"] == "MISSING"

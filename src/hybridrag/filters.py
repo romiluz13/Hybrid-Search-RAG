@@ -111,10 +111,17 @@ class Where:
 
     workspace: str
     conditions: list[dict[str, Any]]
+    unfinished: tuple[str, ...] = ()  # versions that are being ingested and must not be seen yet
 
     def mql(self) -> dict[str, Any]:
-        return {"$and": [{"workspace": {"$eq": self.workspace}}, *to_mql(self.conditions)]}
+        hidden = [{"ingest_id": {"$nin": list(self.unfinished)}}] if self.unfinished else []
+        return {"$and": [{"workspace": {"$eq": self.workspace}}, *hidden, *to_mql(self.conditions)]}
 
     def search(self) -> list[dict[str, Any]]:
         workspace = {"equals": {"path": "workspace", "value": self.workspace}}
-        return [workspace, *to_search(self.conditions)]
+        hidden = {"in": {"path": "ingest_id", "value": list(self.unfinished)}}
+        return [
+            workspace,
+            *([{"compound": {"mustNot": [hidden]}}] if self.unfinished else []),
+            *to_search(self.conditions),
+        ]

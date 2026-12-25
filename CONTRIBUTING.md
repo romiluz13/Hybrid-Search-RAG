@@ -10,7 +10,8 @@ You need [uv](https://docs.astral.sh/uv/) and Docker.
 git clone https://github.com/romiluz13/Hybrid-Search-RAG
 cd Hybrid-Search-RAG
 uv sync
-docker run -d --name hybridrag-test -p 127.0.0.1:27018:27017 mongodb/mongodb-atlas-local:9.0.9
+docker run -d --name hybridrag-test -p 127.0.0.1:27019:27017 mongodb/mongodb-atlas-local:9.0.9
+export HYBRIDRAG_TEST_URI="mongodb://127.0.0.1:27019/?directConnection=true"
 uv run pytest -n 4 -m "not voyage and not llm"
 ```
 

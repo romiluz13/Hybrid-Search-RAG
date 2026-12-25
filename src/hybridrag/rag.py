@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import time
 import uuid
@@ -118,6 +119,8 @@ class HybridRAG:
         """
         if workspace == "" or "" in scope.values() or None in scope.values():
             raise FilterError("a scope cannot be empty")
+        if not all(isinstance(value, str | int) for value in scope.values()):
+            raise FilterError("a scope value must be a text, a whole number or a boolean")
         for name, value in scope.items():
             if name not in self.settings.filterable:
                 raise FilterError(
@@ -142,6 +145,19 @@ class HybridRAG:
             self.workspace,
             filters.normalize(self.scope, fields) + filters.normalize(filter, fields),
         )
+
+    async def _now(self, filter: Mapping[str, Any] | None = None) -> filters.Where:
+        """What this view may see at this moment, without the versions that are still being ingested."""
+        unfinished = self.store.documents.find(
+            {"workspace": self.workspace, "open": True}, {"stamps": 1, "current_ingest_id": 1}
+        )
+        hidden = [
+            stamp
+            async for d in unfinished
+            for stamp in d["stamps"]
+            if stamp != d.get("current_ingest_id")
+        ]
+        return dataclasses.replace(self._where(filter), unfinished=tuple(hidden))
 
     async def ensure_indexes(self, timeout: float = 300) -> None:
         """Create the search indexes and wait until they answer. Run once per database, or after settings change."""
@@ -230,7 +246,8 @@ class HybridRAG:
     ) -> Item:
         values = filters.check_metadata(metadata or {})
         for name, value in self.scope.items():
-            if values.setdefault(name, value) != value:
+            given = values.setdefault(name, value)
+            if (type(given), given) != (type(value), value):
                 raise FilterError(f"this view can only write {name}={value!r}")
         return Item(source=source, text=text, metadata=values, title=title)
 
@@ -243,9 +260,7 @@ class HybridRAG:
         with tracer.start_as_current_span(
             "hybridrag.ingest", attributes={"hybridrag.documents": len(items)}
         ):
-            return await Ingestor(self.store, self.embedder, self.workspace, self.scope_key).run(
-                items, extract
-            )
+            return await self._ingestor().run(items, extract)
 
     async def documents(self, limit: int = 1000) -> list[Document]:
         cursor = self.store.documents.find(self._where().mql()).sort("source", 1).limit(limit)
@@ -273,16 +288,18 @@ class HybridRAG:
             return False
         if any(found[0]["metadata"].get(name) != value for name, value in self.scope.items()):
             raise FilterError("this document is shared with other scopes")
-        # The document goes first: from that moment its chunks are invisible to every search.
-        mine = {"document_id": found[0]["_id"]}
-        await self.store.documents.delete_one({"_id": found[0]["_id"]})
-        await self.store.chunks.delete_many(mine)
-        await self.store.relations.delete_many(mine)
-        return True
+        # The document goes first: from that moment nothing of it can be found.
+        gone = await self.store.documents.find_one_and_delete({"_id": found[0]["_id"]})
+        if gone:
+            await self._ingestor().remove(gone["stamps"])
+        return bool(gone)
+
+    def _ingestor(self) -> Ingestor:
+        return Ingestor(self.store, self.embedder, self.workspace, self.scope_key)
 
     async def repair(self) -> int:
         """Clean up after ingests that were interrupted. Returns how many documents were affected."""
-        return await Ingestor(self.store, self.embedder, self.workspace, self.scope_key).repair()
+        return await self._ingestor().repair()
 
     # Search
 
@@ -308,7 +325,7 @@ class HybridRAG:
             raise ValueError("rerank must be off, api or native")
         if mode == "graph" and rerank == "native":
             raise ValueError('native reranking cannot cover graph results. Use rerank="api"')
-        where = self._where(filter)
+        self._where(filter)  # a wrong filter fails before anything is asked
         base: Mode = "hybrid" if mode == "graph" else mode
         depth = min(max(candidates, k * 2), 1000)
         weight = self.settings.vector_weight if vector_weight is None else vector_weight
@@ -318,28 +335,25 @@ class HybridRAG:
             vector = None
             if self.embedder and mode != "text":
                 vector = await self.embedder.embed_query(query)
-            while True:
+            for _ in range(5):
+                where = await self._now(filter)
                 pipeline = self._pipeline(query, vector, base, where, fusion, weight, depth)
                 if rerank == "native":
                     pipeline += search.native_rerank(query, self.settings.rerank_model, depth)
                 rows = await self._aggregate(pipeline, base)
-                # Chunks of an unfinished ingest can fill every place and are then dropped. Look deeper.
-                if len(rows) >= k or depth == 10_000 or rerank == "native":
-                    break
-                if not await self.store.documents.find_one(
-                    {"workspace": self.workspace, "open": True}, {"_id": 1}
+                places = search.ranks(rows, base)
+                for place, row in enumerate(rows, 1):
+                    row["ranks"] = {"rerank": place} if rerank == "native" else places[place - 1]
+                if mode == "graph" and rows:
+                    seeds = [row["_id"] for row in rows[:5]]
+                    rows = graph.fuse(rows, await graph.related_chunks(self.store, where, seeds))
+                # If a new version was switched on meanwhile, this result may miss parts of both. Search again.
+                if not where.unfinished or not await self.store.documents.find_one(
+                    {"current_ingest_id": {"$in": where.unfinished}}, {"_id": 1}
                 ):
                     break
-                depth = min(depth * 10, 10_000)
             if not rows:
-                await self._explain_nothing(base, where)
-            for row, ranks in zip(rows, search.ranks(rows, base), strict=True):
-                row["ranks"] = (
-                    {"rerank": ranks[base]} if rerank == "native" and base in ranks else ranks
-                )
-            if mode == "graph" and rows:
-                seeds = [row["_id"] for row in rows[:5]]
-                rows = graph.fuse(rows, await graph.related_chunks(self.store, where, seeds))
+                await self._explain_nothing(base)
             if rerank == "api" and rows:
                 order = await self.voyage.rerank(query, [r["text"] for r in rows])
                 rows = [rows[i] | {"score": score} for i, score in order]
@@ -384,7 +398,7 @@ class HybridRAG:
                 ) from error
             if "'$rerank'" in message:
                 raise ConfigError(
-                    'native reranking needs an Atlas cluster on MongoDB 9.0 or later. Use rerank="api".'
+                    'native reranking needs an Atlas cluster on MongoDB 9.0 or later, with Native Reranking switched on in the project settings. Use rerank="api" elsewhere.'
                 ) from error
             if error.code == 40324:  # unrecognized pipeline stage
                 raise ConfigError(
@@ -392,14 +406,14 @@ class HybridRAG:
                 ) from error
             raise
 
-    async def _explain_nothing(self, mode: Mode, where: filters.Where) -> None:
+    async def _explain_nothing(self, mode: Mode) -> None:
         """No results is an answer only if the indexes are there and hold the vectors of this model."""
         await self.store.require(*self._needs(mode), fresh=True)
         if mode == "vector" and not self.store.auto:
             other = {"$nin": [None, self.store.embedded_by]}
-            if await self.store.documents.find_one({**where.mql(), "embedded_by": other}):
+            if await self.store.documents.find_one({**self._where().mql(), "embedded_by": other}):
                 raise NotReadyError(
-                    "documents were embedded by another model. ingest them again to search by meaning"
+                    "documents were embedded by another model. ingest them again, or search with mode=text"
                 )
 
     @staticmethod
@@ -408,7 +422,7 @@ class HybridRAG:
 
     async def read(self, chunk_id: str, around: int = 1) -> list[Hit]:
         """A chunk with the chunks just before and after it. Empty if this view may not see it."""
-        see = search.visible(self._where())
+        see = search.visible(await self._now())
         found = [
             r
             async for r in await self.store.chunks.aggregate([{"$match": {"_id": chunk_id}}, *see])
@@ -416,17 +430,15 @@ class HybridRAG:
         if not found:
             return []
         near = {"$gte": found[0]["position"] - around, "$lte": found[0]["position"] + around}
-        same = {"$match": {"document_id": found[0]["document_id"]}}
-        rows = await self.store.chunks.aggregate(
-            [same, *see, {"$match": {"position": near}}, {"$sort": {"position": 1}}]
-        )
+        match = {"$match": {"ingest_id": found[0]["ingest_id"], "position": near}}
+        rows = await self.store.chunks.aggregate([match, *see, {"$sort": {"position": 1}}])
         return [self._hit(row) async for row in rows]
 
     async def neighbors(self, name: str, *, depth: int = 1, limit: int = 50) -> list[Neighbor]:
         """Relations around a name, from documents ingested with `graph=True`."""
         if not 1 <= depth <= 3 or not 1 <= limit <= 1000:
             raise ValueError("depth must be 1 to 3 and limit 1 to 1000")
-        rows = await graph.neighbors(self.store, self._where(), name, depth, limit)
+        rows = await graph.neighbors(self.store, await self._now(), name, depth, limit)
         return [Neighbor.model_validate(row) for row in rows]
 
     # Answers
