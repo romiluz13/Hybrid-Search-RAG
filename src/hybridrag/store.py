@@ -45,6 +45,8 @@ class Store:
         self.relations = self.db["relations"]
         self.memories = self.db["memories"]
         self.messages = self.db["messages"]
+        # Versions removed a moment ago: the search indexes still return their chunks for a while.
+        self.removed = self.db["removed"]
         self.auto = model is None
         # Each model has its own field and index definition, so vectors of two models are never compared.
         self.embedded_by = "auto" if model is None else re.sub(r"\W", "_", f"{model}_{dimensions}")
@@ -115,7 +117,9 @@ class Store:
             raise ConfigError(
                 f"database '{self.db.name}' holds data from hybridrag 0.x. Set MONGODB_DATABASE to a new name and ingest again."
             )
-        for name in {"documents", "chunks", "relations", "memories", "messages"} - set(names):
+        for name in {"documents", "chunks", "relations", "memories", "messages", "removed"} - set(
+            names
+        ):
             with contextlib.suppress(CollectionInvalid):  # another process may create it first
                 await self.db.create_collection(name)
         await self.documents.create_index([("workspace", ASCENDING), ("source", ASCENDING)])
@@ -128,6 +132,8 @@ class Store:
         await self.relations.create_index([("workspace", ASCENDING), ("keys", ASCENDING)])
         await self.relations.create_index("chunk_id")
         await self.relations.create_index("ingest_id")
+        await self.removed.create_index("workspace")
+        await self.removed.create_index("at", expireAfterSeconds=120)
         await self.messages.create_index(
             [
                 ("workspace", ASCENDING),

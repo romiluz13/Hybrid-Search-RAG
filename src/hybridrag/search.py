@@ -84,12 +84,14 @@ def fuse(
     ]
 
 
-def visible(where: Where) -> list[dict[str, Any]]:
+def visible(where: Where, *, mark: bool = False) -> list[dict[str, Any]]:
     """Check every result against the live data.
 
     Search indexes lag a moment behind the collection. Matching again here means a chunk that was just
-    deleted, replaced or moved to another tenant is never returned.
+    deleted, replaced or moved to another tenant is never returned. With `mark`, chunks of other versions
+    stay in the result with `current: False`, so the caller knows that they took places.
     """
+    current = {"$eq": ["$document.current_ingest_id", "$ingest_id"]}
     return [
         {"$match": where.mql()},
         {
@@ -102,7 +104,7 @@ def visible(where: Where) -> list[dict[str, Any]]:
             }
         },
         {"$set": {"document": {"$first": "$document"}}},
-        {"$match": {"$expr": {"$eq": ["$document.current_ingest_id", "$ingest_id"]}}},
+        {"$set": {"current": current}} if mark else {"$match": {"$expr": current}},
         {"$set": {"title": "$document.title"}},
         {"$project": {"vectors": 0, "document": 0}},
     ]

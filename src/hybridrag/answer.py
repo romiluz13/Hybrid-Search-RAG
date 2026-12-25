@@ -30,7 +30,7 @@ NOTHING = "I found nothing about this in the knowledge base."
 _GAP = r"\s{0,3}"
 _NUMBER = rf"(?:sources?{_GAP})?\d{{1,6}}"
 _CITATION = re.compile(
-    rf"[\[【]{_GAP}({_NUMBER}(?:{_GAP}(?:,|;|-|\u2013|and|&){_GAP}{_NUMBER}){{0,30}}){_GAP}[\]】](?!\()",
+    rf"[\[【]{_GAP}({_NUMBER}(?:{_GAP}(?:,{_GAP}(?:and|&)|,|;|-|\u2013|and|&){_GAP}{_NUMBER}){{0,99}}){_GAP}[\]】](?!\()",
     re.IGNORECASE,
 )
 _RANGE = re.compile(rf"(\d+)(?:{_GAP}[-\u2013]{_GAP}(?:sources?{_GAP})?(\d+))?", re.IGNORECASE)

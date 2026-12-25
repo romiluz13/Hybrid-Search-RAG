@@ -9,6 +9,8 @@ import pytest
 from pymongo.errors import AutoReconnect
 from scripted import ScriptedLLM
 
+from hybridrag import FilterError
+from hybridrag.graph import related_chunks
 from hybridrag.ingest import Ingestor
 
 OLD = "# Guide\n\nThe hinge is made of brass.\n\n# Price\n\nIt costs five coins."
@@ -369,3 +371,79 @@ async def test_a_run_that_wakes_before_it_drops_a_version_someone_finished_destr
     go.set()
     assert (await slow).status == "busy"
     await healthy(rag, "brass", "seven")
+
+
+def pumps(n):
+    return "\n\n".join(f"# Part {i}\n\nZephyr pump {i}." for i in range(n))
+
+
+MANUAL = "The manual mentions a zephyr pump once among many other unrelated words here."
+
+
+@pytest.mark.parametrize("change", ["replace", "delete"])
+async def test_removed_chunks_do_not_push_live_ones_out_of_a_search(rag, change):
+    await rag.ingest_text(MANUAL, source="manual")
+    await rag.ingest_text(pumps(300), source="large")
+    if change == "replace":
+        assert (await rag.ingest_text("Nothing to see.", source="large")).status == "ready"
+    else:
+        assert await rag.delete("large")
+    end = asyncio.get_running_loop().time() + 3
+    while asyncio.get_running_loop().time() < end:
+        for mode in ("vector", "text", "hybrid"):
+            hits = await rag.search("zephyr pump", mode=mode)
+            assert "manual" in [hit.source for hit in hits], mode
+
+
+async def test_an_ingest_that_starts_during_a_search_does_not_empty_it(rag, monkeypatch):
+    await rag.ingest_text(MANUAL, source="manual")
+    written, go = pause(monkeypatch, Ingestor, "_switch")
+    real, started = type(rag)._now, []
+
+    async def now(self, filter=None):
+        where = await real(self, filter)
+        if not started:
+            started.append(asyncio.create_task(rag.ingest_text(pumps(300), source="large")))
+            await written.wait()
+        return where
+
+    monkeypatch.setattr(type(rag), "_now", now)
+    assert [hit.source for hit in await rag.search("zephyr pump")] == ["manual"]
+    go.set()
+    assert (await started[0]).status == "ready"
+
+
+async def test_a_graph_search_never_shows_two_versions(rag, monkeypatch):
+    def version(word):
+        return "\n\n".join(f"# Part {i}\n\n{word} fact {i} about Orion." for i in range(8))
+
+    facts = {f"{w} fact": [("Orion", "has", w)] for w in ("Early", "Late")}
+    rag = rag.with_llm(ScriptedLLM(relations=facts))
+    await rag.ingest_text(version("Early"), source="g", graph=True)
+    real, changed = related_chunks, []
+
+    async def related(*args, **kwargs):
+        if not changed:
+            changed.append((await rag.ingest_text(version("Late"), source="g", graph=True)).status)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr("hybridrag.graph.related_chunks", related)
+    hits = await rag.search("fact about Orion", mode="graph", k=20)
+    assert changed == ["ready"]
+    assert len(hits) == 8 and len({"Late" in hit.text for hit in hits}) == 1
+
+
+async def test_a_delete_does_not_follow_a_document_to_another_tenant(rag, monkeypatch):
+    await rag.ingest_text(OLD, source="g", metadata={"tenant": "a"})
+    reached, go = pause(monkeypatch, rag.store.documents, "find_one_and_delete")
+    delete = asyncio.create_task(rag.scoped(tenant="a").delete("g"))
+    await reached.wait()
+    assert (await rag.ingest_text(NEW, source="g", metadata={"tenant": "b"})).status == "ready"
+    go.set()
+    assert not await delete
+    assert [d.source for d in await rag.scoped(tenant="b").documents()] == ["g"]
+
+
+async def test_a_tenant_view_cannot_repair_what_belongs_to_others(rag):
+    with pytest.raises(FilterError, match="whole workspace"):
+        await rag.scoped(tenant="a").repair()

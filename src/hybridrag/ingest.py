@@ -451,6 +451,11 @@ class Ingestor:
 
     async def remove(self, stamps: list[str]) -> None:
         """Delete whole versions. Only call this for versions that can never be shown again."""
+        if not stamps:
+            return
+        await self.store.removed.insert_one(
+            {"workspace": self.workspace, "stamps": stamps, "at": datetime.now(UTC)}
+        )
         await self.store.chunks.delete_many({"ingest_id": {"$in": stamps}})
         await self.store.relations.delete_many({"ingest_id": {"$in": stamps}})
 

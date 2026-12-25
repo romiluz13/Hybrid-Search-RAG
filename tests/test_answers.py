@@ -104,6 +104,8 @@ async def test_the_agent_cannot_leave_its_scope(rag):
         ("See [1](https://example.com) and [2].", "See [1](https://example.com) and [2].", []),
         ("~~~\nx = a[9]\n~~~\n[1]", "~~~\nx = a[9]\n~~~\n[1]", []),
         ("Take items[0] first[1].", "Take items[0] first[1].", []),
+        ("All [1, 2, and 9].", "All [1][2].", [9]),
+        ("Many [" + ", ".join(["1"] * 60) + "].", "Many " + "[1]" * 60 + ".", []),
         ("In [2026] it grew [1].", "In it grew [1].", [2026]),
     ],
 )

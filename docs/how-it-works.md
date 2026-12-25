@@ -21,6 +21,7 @@ flowchart LR
 | `chunks` | The text, once, with its heading path and metadata |
 | `relations` | One row per relation found in a chunk |
 | `memories`, `messages` | Facts about users, and conversations |
+| `removed` | Versions removed in the last two minutes |
 | `hybridrag_meta` | Which index definitions were applied |
 
 When MongoDB creates the embeddings, it also stores them and keeps them in step with the text, in a collection of its own on the same cluster. Your code never handles a vector.
@@ -33,7 +34,7 @@ When MongoDB creates the embeddings, it also stores them and keeps them in step 
 4. One update on the document switches readers to the new version.
 5. The old version is removed.
 
-A search first reads which versions are unfinished and leaves them out inside both indexes and at every step of a graph walk. If a version is switched on while the search runs, the search runs again.
+A search first reads which versions are unfinished or were just removed, and leaves them out inside both indexes and at every step of a graph walk. Search indexes lag a moment behind the data, so without this the chunks of a removed document could take the places of others. If an ingest or delete disturbs a running search, the search runs again.
 
 If the process dies between any two steps, the document says what was going on. The next ingest or `hybridrag doctor` completes the new version or removes it. The tests kill ingests before and after the switch and check this.
 

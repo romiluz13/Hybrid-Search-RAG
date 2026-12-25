@@ -147,17 +147,20 @@ class HybridRAG:
         )
 
     async def _now(self, filter: Mapping[str, Any] | None = None) -> filters.Where:
-        """What this view may see at this moment, without the versions that are still being ingested."""
-        unfinished = self.store.documents.find(
+        """What this view may see at this moment.
+
+        Versions that are being ingested or were just removed are left out inside the search indexes, so
+        their chunks cannot take the places of others.
+        """
+        hidden: list[str] = []
+        # In this order: a version is noted as removed before its document stops being open.
+        async for d in self.store.documents.find(
             {"workspace": self.workspace, "open": True}, {"stamps": 1, "current_ingest_id": 1}
-        )
-        hidden = [
-            stamp
-            async for d in unfinished
-            for stamp in d["stamps"]
-            if stamp != d.get("current_ingest_id")
-        ]
-        return dataclasses.replace(self._where(filter), unfinished=tuple(hidden))
+        ):
+            hidden += [stamp for stamp in d["stamps"] if stamp != d.get("current_ingest_id")]
+        async for d in self.store.removed.find({"workspace": self.workspace}, {"stamps": 1}):
+            hidden += d["stamps"]
+        return dataclasses.replace(self._where(filter), hidden=tuple(sorted(set(hidden))))
 
     async def ensure_indexes(self, timeout: float = 300) -> None:
         """Create the search indexes and wait until they answer. Run once per database, or after settings change."""
@@ -279,26 +282,31 @@ class HybridRAG:
         if (source is None) == (id is None):
             raise ValueError("name a source or an id")
         match = {"source": source} if id is None else {"_id": id}
-        found = await self.store.documents.find({**match, **self._where().mql()}).to_list()
-        if len(found) > 1:
-            raise ValueError(
-                f"{len(found)} documents are named {source}. Delete by id, or through a scoped view"
+        while found := await self.store.documents.find({**match, **self._where().mql()}).to_list():
+            if len(found) > 1:
+                raise ValueError(
+                    f"{len(found)} documents are named {source}. Delete by id, or through a scoped view"
+                )
+            doc = found[0]
+            if any(doc["metadata"].get(name) != value for name, value in self.scope.items()):
+                raise FilterError("this document is shared with other scopes")
+            # The document goes first: from that moment nothing of it can be found. If its metadata changed
+            # since it was read, it may belong to someone else now, so look again.
+            gone = await self.store.documents.find_one_and_delete(
+                {"_id": doc["_id"], "metadata": doc["metadata"]}
             )
-        if not found:
-            return False
-        if any(found[0]["metadata"].get(name) != value for name, value in self.scope.items()):
-            raise FilterError("this document is shared with other scopes")
-        # The document goes first: from that moment nothing of it can be found.
-        gone = await self.store.documents.find_one_and_delete({"_id": found[0]["_id"]})
-        if gone:
-            await self._ingestor().remove(gone["stamps"])
-        return bool(gone)
+            if gone:
+                await self._ingestor().remove(gone["stamps"])
+                return True
+        return False
 
     def _ingestor(self) -> Ingestor:
         return Ingestor(self.store, self.embedder, self.workspace, self.scope_key)
 
     async def repair(self) -> int:
         """Clean up after ingests that were interrupted. Returns how many documents were affected."""
+        if self.scope:
+            raise FilterError("repair works on a whole workspace, not on a scoped view")
         return await self._ingestor().repair()
 
     # Search
@@ -340,22 +348,22 @@ class HybridRAG:
                 pipeline = self._pipeline(query, vector, base, where, fusion, weight, depth)
                 if rerank == "native":
                     pipeline += search.native_rerank(query, self.settings.rerank_model, depth)
-                rows = await self._aggregate(pipeline, base)
+                found = await self._aggregate(pipeline, base)
+                rows = [row for row in found if row["current"]]
+                short = len(rows) < len(found)
                 places = search.ranks(rows, base)
                 for place, row in enumerate(rows, 1):
                     row["ranks"] = {"rerank": place} if rerank == "native" else places[place - 1]
                 if mode == "graph" and rows:
                     seeds = [row["_id"] for row in rows[:5]]
                     rows = graph.fuse(rows, await graph.related_chunks(self.store, where, seeds))
-                # If a new version was switched on meanwhile, this result may miss parts of both. Search again.
-                versions = {(row["document_id"], row["ingest_id"]) for row in rows}
-                mixed = len(versions) > len({document for document, _ in versions})
-                if not mixed and (
-                    not where.unfinished
-                    or not await self.store.documents.find_one(
-                        {"current_ingest_id": {"$in": where.unfinished}}, {"_id": 1}
-                    )
-                ):
+                version: dict[str, str] = {}
+                for row in rows:
+                    version.setdefault(row["document_id"], row["ingest_id"])
+                whole = [row for row in rows if version[row["document_id"]] == row["ingest_id"]]
+                short = short or len(whole) < max(k, len(rows))
+                rows = whole
+                if not await self._disturbed(where, short):
                     break
             if not rows:
                 await self._explain_nothing(base)
@@ -364,6 +372,14 @@ class HybridRAG:
                 rows = [rows[i] | {"score": score} for i, score in order]
             span.set_attribute("hybridrag.results", min(k, len(rows)))
         return [self._hit(row) for row in rows[:k]]
+
+    async def _disturbed(self, where: filters.Where, short: bool) -> bool:
+        """Whether an ingest or delete that ran during a search can have cost it results."""
+        if where.hidden and await self.store.documents.find_one(
+            {"current_ingest_id": {"$in": where.hidden}}, {"_id": 1}
+        ):
+            return True
+        return short and (await self._now()).hidden != where.hidden
 
     def _pipeline(
         self,
@@ -385,7 +401,7 @@ class HybridRAG:
             found = search.fuse(by_vector, by_text, fusion, weight, depth)
         else:
             raise ValueError(f"unknown mode {mode!r}")
-        return found + search.visible(where)
+        return found + search.visible(where, mark=True)
 
     def _needs(self, mode: Mode) -> list[str]:
         indexes = {"vector": [self.store.vector_index], "text": [TEXT_INDEX]}
