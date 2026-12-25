@@ -1,0 +1,152 @@
+"""Files to text, and text to chunks that keep their headings."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from html.parser import HTMLParser
+from pathlib import Path
+
+from .types import ConfigError
+
+TEXT = {".md", ".markdown", ".mdx", ".txt", ".rst"}
+HTML = {".html", ".htm"}
+OFFICE = {".docx", ".pptx", ".xlsx"}
+SUPPORTED = TEXT | HTML | {".pdf"}
+_HEADING = re.compile(r"(#{1,6})\s+(\S.*)")
+_FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+@dataclass
+class Chunk:
+    text: str
+    heading: str | None
+
+
+class _Html(HTMLParser):
+    """Keeps readable text and turns headings into Markdown headings."""
+
+    SKIP = frozenset({"script", "style", "template", "noscript", "svg"})
+    BLOCK = frozenset(
+        {"p", "div", "li", "tr", "br", "section", "article", "table", "ul", "ol", "pre"}
+    )
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.out: list[str] = []
+        self.skipping = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in self.SKIP:
+            self.skipping += 1
+        elif re.fullmatch(r"h[1-6]", tag):
+            self.out.append("\n\n" + "#" * int(tag[1]) + " ")
+        elif tag in self.BLOCK:
+            self.out.append("\n\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.SKIP:
+            self.skipping = max(0, self.skipping - 1)
+        elif re.fullmatch(r"h[1-6]", tag) or tag in self.BLOCK:
+            self.out.append("\n\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self.skipping:
+            self.out.append(re.sub(r"\s+", " ", data))
+
+
+def read(path: Path) -> str:
+    """Return a file's text as Markdown. Raises if the file cannot be read as its type."""
+    suffix = path.suffix.lower()
+    if suffix in TEXT:
+        return path.read_text(encoding="utf-8")
+    if suffix in HTML:
+        parser = _Html()
+        parser.feed(path.read_text(encoding="utf-8"))
+        return "".join(parser.out)
+    if suffix == ".pdf" or suffix in OFFICE:
+        try:
+            from docling.document_converter import DocumentConverter  # ty: ignore[import-not-found]
+        except ImportError:
+            if suffix in OFFICE:
+                raise ConfigError(
+                    f'{suffix} files need Docling: pip install "mongodb-hybridrag[docling]"'
+                ) from None
+        else:
+            return DocumentConverter().convert(path).document.export_to_markdown()
+        from pypdf import PdfReader
+
+        text = "\n\n".join(page.extract_text() for page in PdfReader(path).pages)
+        if not text.strip():
+            raise ConfigError(
+                "this PDF has no text layer (a scan?); install the docling extra to read it"
+            )
+        return text
+    raise ConfigError(f"{suffix or 'files without an extension'} is not supported")
+
+
+def _heading(line: str) -> tuple[int, str] | None:
+    """The level and text of a Markdown heading. Closing marks only count after a space, so "C#" stays."""
+    match = _HEADING.match(line)
+    if not match:
+        return None
+    text = match[2].rstrip()
+    bare = text.rstrip("#")
+    if bare and bare[-1].isspace():
+        text = bare.rstrip()
+    return len(match[1]), text[:200]
+
+
+def _pieces(text: str, limit: int) -> list[str]:
+    """Split text that is too long at the best boundary available: paragraph, line, sentence, word."""
+    text = text.strip()
+    if len(text) <= limit:
+        return [text]
+    for separator in ("\n\n", "\n", ". ", " "):
+        parts = text.split(separator)
+        if len(parts) > 1:
+            break
+    else:
+        return [text[i : i + limit] for i in range(0, len(text), limit)]
+    pieces, current = [], ""
+    for i, part in enumerate(parts):
+        part += separator if i < len(parts) - 1 else ""
+        if current and len(current) + len(part) > limit:
+            pieces.append(current)
+            current = ""
+        current += part
+    pieces.append(current)
+    return [small for piece in pieces for small in _pieces(piece, limit)]
+
+
+def chunk(markdown: str, limit: int) -> list[Chunk]:
+    """Split by heading, then by size. Each chunk starts with its heading path."""
+    sections: list[tuple[str | None, list[str]]] = [(None, [])]
+    trail: list[tuple[int, str]] = []
+    fenced = False
+    for line in markdown.replace("\r\n", "\n").split("\n"):
+        if _FENCE.match(line):
+            fenced = not fenced
+        heading = None if fenced else _heading(line)
+        if heading:
+            trail = [(n, t) for n, t in trail if n < heading[0]] + [heading]
+            sections.append((" > ".join(t for _, t in trail), []))
+        else:
+            sections[-1][1].append(line)
+    chunks = []
+    for path, lines in sections:
+        body = "\n".join(lines).strip()
+        if not body:
+            continue
+        for piece in _pieces(body, limit):
+            if piece:
+                text = f"{path}\n\n{piece}" if path else piece
+                chunks.append(Chunk(text=text, heading=path))
+    return chunks
+
+
+def title_of(markdown: str) -> str | None:
+    for line in markdown.splitlines():
+        if heading := _heading(line):
+            return heading[1]
+    return None

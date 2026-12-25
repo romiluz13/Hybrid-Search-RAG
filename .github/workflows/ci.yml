@@ -4,135 +4,86 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+  workflow_call:
+    secrets:
+      VOYAGE_API_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
-    name: Lint
+  check:
+    name: Lint, types and package
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install 'ruff==0.11.6' 'mypy>=1.10.0'
-
-      - name: Run ruff check
-        run: ruff check src/hybridrag tests
-
-      - name: Run ruff format check
-        run: ruff format --check src/hybridrag tests
-
-      # mypy is non-blocking: 340+ pre-existing type errors are tracked for a
-      # separate cleanup (see .pre-commit-config.yaml note). Kept advisory-only
-      # so CI stays green while types are improved incrementally.
-      - name: Run mypy (advisory, non-blocking)
-        continue-on-error: true
-        run: mypy src/hybridrag --ignore-missing-imports
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --frozen
+      - run: uv run --frozen ruff check src tests evals
+      - run: uv run --frozen ruff format --check src tests evals
+      - run: uv run --frozen ty check src
+      - run: uv build
+      - name: The built wheel runs on its own
+        run: uv run --isolated --no-project --with dist/*.whl hybridrag --help
 
   test:
-    name: Test (Python ${{ matrix.python-version }})
+    name: Tests on MongoDB 9.0.9, Python ${{ matrix.python }}
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[all]"
-
-      - name: Run unit tests
-        run: |
-          pytest tests/ -v -m "not integration" \
-            --ignore=tests/benchmarks/ \
-            --ignore=tests/e2e_real_test.py \
-            --cov=src/hybridrag \
-            --cov-report=xml \
-            --cov-report=term
-
-      - name: Run example and API smoke tests
-        run: |
-          pytest tests/examples/ tests/api/test_query_api_features.py -v
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
-        if: matrix.python-version == '3.12'
-        with:
-          files: ./coverage.xml
-          flags: unittests
-          name: codecov-umbrella
-
-  integration:
-    name: Integration Tests
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        python: ["3.12", "3.14"]
     services:
       mongodb:
-        image: mongodb/mongodb-atlas-local:preview
-        ports:
-          - 27018:27017
+        image: mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6
+        ports: ["27018:27017"]
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
+      - run: uv run --frozen pytest -n 4 -m "not voyage and not llm"
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[all]"
-
-      - name: Run integration tests
-        env:
-          MONGODB_URI: mongodb://localhost:27018/?directConnection=true
-          VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENAI_MODEL: gpt-5.4
-          OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
-          OPENAI_EXTRA_HEADERS: ${{ secrets.OPENAI_EXTRA_HEADERS }}
-        run: |
-          pytest tests/integration/ -v -m integration
-
-  build:
-    name: Build Package
+  model:
+    name: Answers, agent tools and graph with a real open model
     runs-on: ubuntu-latest
+    services:
+      mongodb:
+        image: mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6
+        ports: ["27018:27017"]
+      ollama:
+        image: ollama/ollama@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
+        ports: ["11434:11434"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: curl --fail --silent --show-error http://127.0.0.1:11434/api/pull -d '{"model":"lfm3:1.7b","stream":false}'
+      - run: uv run --frozen pytest -m llm
+        env:
+          LLM_TEST_BASE_URL: http://127.0.0.1:11434
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install build tools
-        run: |
-          python -m pip install --upgrade pip
-          pip install build twine
-
-      - name: Build package
-        run: python -m build
-
-      - name: Check package
-        run: twine check dist/*
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: dist
-          path: dist/
+  live:
+    name: Real embeddings and reranking
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    services:
+      mongodb:
+        image: mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6
+        ports: ["27018:27017"]
+        env:
+          VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: The secret must be there, so this job can never pass without running
+        run: test -n "$VOYAGE_API_KEY"
+        env:
+          VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+      - run: uv run --frozen pytest -n 2 -m voyage
+        env:
+          VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}

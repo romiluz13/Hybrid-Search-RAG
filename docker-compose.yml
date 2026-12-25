@@ -1,69 +1,37 @@
-# HybridRAG Docker Compose
-# Local development and testing setup
-#
-# Quick Start:
-#   docker-compose up -d        # Start all services
-#   docker-compose logs -f api  # View API logs
-#   docker-compose down         # Stop all services
-#
-# Services:
-#   - api: FastAPI server (port 8000)
-#   - ui: Chainlit chat UI (port 8001)
-#
-
-version: '3.8'
-
+# MongoDB with Search, the indexes, and the API with its web page on http://127.0.0.1:8000
+# Needs VOYAGE_API_KEY and HYBRIDRAG_API_KEY in .env. Start with: docker compose up --build
 services:
-  # FastAPI server
-  api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: production
-    container_name: hybridrag-api
-    ports:
-      - "8000:8000"
-    env_file:
-      - .env
+  mongodb:
+    image: mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6
+    hostname: mongodb
     environment:
-      - PYTHONPATH=/app/src
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
-    restart: unless-stopped
-    networks:
-      - hybridrag-network
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:?set it in .env}
+    volumes:
+      - data:/data/db
+      - config:/data/configdb
+      - search:/data/mongot
 
-  # Chainlit UI (optional)
-  ui:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: production
-    container_name: hybridrag-ui
-    ports:
-      - "8001:8001"
-    env_file:
-      - .env
-    environment:
-      - PYTHONPATH=/app/src
-    command: ["chainlit", "run", "src/hybridrag/ui/chat.py", "--port", "8001", "--host", "0.0.0.0"]
+  setup:
+    build: .
+    command: hybridrag setup
+    env_file: .env
+    environment: &app
+      MONGODB_URI: mongodb://mongodb:27017/?directConnection=true
     depends_on:
-      api:
+      mongodb:
         condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - hybridrag-network
-    profiles:
-      - ui  # Only start with: docker-compose --profile ui up
 
-networks:
-  hybridrag-network:
-    driver: bridge
+  api:
+    build: .
+    env_file: .env
+    environment: *app
+    ports:
+      - 127.0.0.1:8000:8000
+    depends_on:
+      setup:
+        condition: service_completed_successfully
 
-# Volume for persistent data (if needed)
 volumes:
-  hybridrag-data:
+  data:
+  config:
+  search:

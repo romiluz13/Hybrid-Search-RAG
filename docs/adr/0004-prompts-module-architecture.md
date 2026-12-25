@@ -1,7 +1,7 @@
 # ADR-0004: Prompts Module Architecture
 
 ## Status
-Accepted
+Superseded by 0009
 
 ## Context
 System prompts scattered across codebase, hard to maintain and customize.

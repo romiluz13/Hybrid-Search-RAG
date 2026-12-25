@@ -1,7 +1,7 @@
 # ADR-0005: Dual Filter Builder Systems
 
 ## Status
-Accepted
+Superseded by 0009
 
 ## Context
 Vector search and Atlas Search use different filter syntaxes. Easy to mix them up.
