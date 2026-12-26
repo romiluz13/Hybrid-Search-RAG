@@ -2,10 +2,11 @@ import json
 import uuid
 
 import httpx
+import pytest
 from conftest import URI, WordEmbedder
 from scripted import ScriptedLLM
 
-from hybridrag import HybridRAG, Settings
+from hybridrag import ConfigError, HybridRAG, Settings
 
 
 async def test_a_memory_can_be_recalled_as_soon_as_remember_returns(rag):
@@ -38,31 +39,52 @@ async def test_answers_use_what_is_remembered_about_the_user(rag):
 
 
 async def test_a_change_of_model_embeds_each_memory_on_its_own():
-    """A context model reads one inner list of `inputs` as one document, so users must not share one."""
-    sent = []
+    """A context model reads one inner list of `inputs` as one document, so users must not share one.
+
+    A run that the model service cuts short keeps what it embedded, and the next one does the rest.
+    """
+    sent, refused = [], ["Likes jazz"]
 
     def voyage_api(request):
         inputs = json.loads(request.content)["inputs"]
         sent.append(inputs)
-        vector = [1.0] + [0.0] * 1023
-        data = [{"index": i, "embedding": vector} for i in range(len(inputs[0]))]
+        if inputs[0][0] in refused:
+            return httpx.Response(400, text="refused")
+        data = []
+        for i, text in enumerate(inputs[0]):
+            vector = [0.0] * 1024
+            vector[("Lisbon" in text) + 2 * ("peanuts" in text)] = 1.0
+            data.append({"index": i, "embedding": vector})
         return httpx.Response(200, json={"data": [{"data": data}]})
 
     database = f"hybridrag_test_{uuid.uuid4().hex[:8]}"
     before = Settings(_env_file=None, mongodb_uri=URI, mongodb_database=database)
-    after = before.model_copy(update={"embedding": "client"})
+    key = Settings(_env_file=None, voyage_api_key="test-key").voyage_api_key
+    after = before.model_copy(update={"embedding": "client", "voyage_api_key": key})
     async with HybridRAG(before, embedder=WordEmbedder()) as rag:
         try:
             await rag.ensure_indexes()
             await rag.remember("Works from Lisbon", user="dana")
-            await rag.scoped(workspace="other").remember("Allergic to peanuts", user="lee")
-            key = Settings(_env_file=None, voyage_api_key="test-key").voyage_api_key
-            async with HybridRAG(after.model_copy(update={"voyage_api_key": key})) as changed:
+            await rag.remember("Allergic to peanuts", user="dana")
+            await rag.scoped(workspace="other").remember("Likes jazz", user="lee")
+            async with HybridRAG(after) as changed:
                 await changed.voyage._http.aclose()
                 changed.voyage._http = httpx.AsyncClient(
                     transport=httpx.MockTransport(voyage_api), base_url="http://voyage.test"
                 )
+                with pytest.raises(ConfigError, match="refused"):
+                    await changed.ensure_indexes()
+                assert sorted(sent) == [
+                    [["Allergic to peanuts"]],
+                    [["Likes jazz"]],
+                    [["Works from Lisbon"]],
+                ]
+                sent.clear()
+                refused.clear()
                 await changed.ensure_indexes()
-            assert sorted(sent) == [[["Allergic to peanuts"]], [["Works from Lisbon"]]]
+                assert sent == [[["Likes jazz"]]]
+                # Each memory has its own vector, not a neighbour's.
+                for text in ("Works from Lisbon", "Allergic to peanuts"):
+                    assert (await changed.recall(text, user="dana", k=1))[0].text == text
         finally:
             await rag.db.client.drop_database(database)
