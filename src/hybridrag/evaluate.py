@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -27,13 +27,23 @@ def load(path: str | Path) -> list[dict[str, Any]]:
     return rows
 
 
-def score(found: Sequence[str], relevant: set[str], k: int) -> dict[str, float]:
-    ranks = [i for i, source in enumerate(found[:k]) if source in relevant]
-    ideal = sum(1 / math.log2(i + 2) for i in range(min(k, len(relevant))))
+def score(
+    found: Sequence[str], relevant: Collection[str] | Mapping[str, int], k: int
+) -> dict[str, float]:
+    """`relevant` names the sources that answer a question, or maps each to its grade.
+
+    nDCG is the one of trec_eval, which BEIR uses: the gain of a source is its grade. A name without a grade
+    has grade 1, and grade 0 means not relevant.
+    """
+    grades = relevant if isinstance(relevant, Mapping) else dict.fromkeys(relevant, 1)
+    gains = {source: grade for source, grade in grades.items() if grade > 0}
+    hits = [(i, gains[source]) for i, source in enumerate(found[:k]) if source in gains]
+    best = sorted(gains.values(), reverse=True)[:k]
+    ideal = sum(gain / math.log2(i + 2) for i, gain in enumerate(best))
     return {
-        "recall": len(ranks) / len(relevant),
-        "ndcg": sum(1 / math.log2(i + 2) for i in ranks) / ideal,
-        "mrr": 1 / (ranks[0] + 1) if ranks else 0.0,
+        "recall": len(hits) / (len(gains) or 1),
+        "ndcg": sum(gain / math.log2(i + 2) for i, gain in hits) / (ideal or 1),
+        "mrr": 1 / (hits[0][0] + 1) if hits else 0.0,
     }
 
 
@@ -56,7 +66,7 @@ async def evaluate(
                 filter=question.get("filter"),
                 **options,
             )
-        return score(list(dict.fromkeys(h.source for h in hits)), set(question["relevant"]), k)
+        return score(list(dict.fromkeys(h.source for h in hits)), question["relevant"], k)
 
     report = {}
     for mode in modes:
