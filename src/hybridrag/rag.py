@@ -174,7 +174,9 @@ class HybridRAG:
                 )
 
             todo = {self.store.vector_path: None}
-            while rows := await self.store.memories.find(todo).limit(8).to_list():
+            # By `_id`, so that a batch does not read all the memories that are done already.
+            while rows := await self.store.memories.find(todo).sort("_id", 1).limit(8).to_list():
+                todo["_id"] = {"$gt": rows[-1]["_id"]}
                 # All of them finish before an error is raised, so that what was embedded is kept.
                 for outcome in await asyncio.gather(*map(embed, rows), return_exceptions=True):
                     if isinstance(outcome, BaseException):

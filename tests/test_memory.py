@@ -88,3 +88,36 @@ async def test_a_change_of_model_embeds_each_memory_on_its_own():
                     assert (await changed.recall(text, user="dana", k=1))[0].text == text
         finally:
             await rag.db.client.drop_database(database)
+
+
+async def test_a_change_of_model_embeds_every_memory_once():
+    """More memories than one batch holds, and each batch starts after the one before it."""
+    asked = []
+
+    class Other(WordEmbedder):
+        name = "other-model"
+
+        async def embed_chunks(self, chunks):
+            asked.extend(chunks)
+            return await super().embed_chunks(chunks)
+
+    database = f"hybridrag_test_{uuid.uuid4().hex[:8]}"
+    before = Settings(_env_file=None, mongodb_uri=URI, mongodb_database=database)
+    async with HybridRAG(before, embedder=WordEmbedder()) as rag:
+        try:
+            await rag.ensure_indexes()
+            texts = [f"Fact number {n}" for n in range(20)]
+            for text in texts:
+                await rag.remember(text, user="dana")
+            async with HybridRAG(before, embedder=Other()) as changed:
+                await changed.db.command("profile", 2)
+                await changed.ensure_indexes()
+                await changed.db.command("profile", 0)
+            assert sorted(asked) == sorted(texts)
+            # A batch that searched from the start again would read every migrated memory once more.
+            reads = {"ns": f"{database}.memories", "op": "query"}
+            assert (
+                sum([op["docsExamined"] async for op in rag.db["system.profile"].find(reads)]) == 20
+            )
+        finally:
+            await rag.db.client.drop_database(database)
