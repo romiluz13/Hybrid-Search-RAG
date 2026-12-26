@@ -164,12 +164,19 @@ class HybridRAG:
 
     async def ensure_indexes(self, timeout: float = 300) -> None:
         """Create the search indexes and wait until they answer. Run once per database, or after settings change."""
-        if self.embedder:
+        if embedder := self.embedder:
             # Memories have no source to ingest again, so a change of model embeds them here. This comes
-            # first, so an index that is reported ready contains them.
+            # first, so an index that is reported ready contains them. Each is embedded alone: a context
+            # model reads the texts of one call as one document, and these belong to different users.
             todo = {self.store.vector_path: None}
+            gate = asyncio.Semaphore(8)
+
+            async def embed(text: str) -> list[float]:
+                async with gate:
+                    return (await embedder.embed_chunks([text]))[0]
+
             while rows := await self.store.memories.find(todo).limit(100).to_list():
-                vectors = await self.embedder.embed_chunks([row["text"] for row in rows])
+                vectors = await asyncio.gather(*(embed(row["text"]) for row in rows))
                 await self.store.memories.bulk_write(
                     [
                         UpdateOne({"_id": row["_id"]}, {"$set": {self.store.vector_path: vector}})
