@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from conftest import URI, WordEmbedder
 from pymongo import AsyncMongoClient
+from pymongo.errors import OperationFailure
 
 from hybridrag import HybridRAG, evaluate
 
@@ -89,6 +90,20 @@ async def test_the_reported_ndcg_counts_the_grades(run, tmp_path):
     expected = (1 + 3 / math.log2(3)) / (3 + 1 / math.log2(3))
     for mode in ("vector", "text"):
         assert scores(report, mode) == (1.0, round(expected, 3)), mode
+
+
+async def test_a_failed_cleanup_keeps_the_report(run, tmp_path, monkeypatch, capsys):
+    """The run has paid for its embeddings by then, so its numbers are printed first."""
+
+    async def refused(*_, **__):
+        raise OperationFailure("not authorized to drop", 13)
+
+    folder = beir(tmp_path / "a", {"x": "walrus"}, "walrus", {"x": 1})
+    with monkeypatch.context() as broken:
+        broken.setattr(AsyncMongoClient, "drop_database", refused)
+        with pytest.raises(OperationFailure):
+            await run(folder)
+    assert scores(capsys.readouterr().out, "text")[0] == 1.0
 
 
 def test_ndcg_uses_the_grade_as_the_gain():

@@ -94,16 +94,19 @@ async def main():
                     await evaluate(rag, questions, ("hybrid",), vector_weight=weight)
                 )["hybrid"]
             version = (await rag.db.client.server_info())["version"]
+            # Printed before the database is dropped, so a failed drop cannot lose a paid run.
+            print(
+                f"{args.dataset}: {len(documents)} documents, {len(questions)} questions, MongoDB {version}, {settings.model}, Python {platform.python_version()}"
+            )
+            print(
+                f"  database {database}, corpus and questions {digest(documents, questions)[:12]}"
+            )
+            for name, s in report.items():
+                print(
+                    f"  {name:<11} recall@10 {s['recall']:.3f}  nDCG@10 {s['ndcg']:.3f}  MRR@10 {s['mrr']:.3f}"
+                )
         finally:
             await rag.db.client.drop_database(database)
-    print(
-        f"{args.dataset}: {len(documents)} documents, {len(questions)} questions, MongoDB {version}, {settings.model}, Python {platform.python_version()}"
-    )
-    print(f"  database {database}, corpus and questions {digest(documents, questions)[:12]}")
-    for name, s in report.items():
-        print(
-            f"  {name:<11} recall@10 {s['recall']:.3f}  nDCG@10 {s['ndcg']:.3f}  MRR@10 {s['mrr']:.3f}"
-        )
 
 
 if __name__ == "__main__":

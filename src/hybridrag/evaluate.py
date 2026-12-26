@@ -16,7 +16,10 @@ if TYPE_CHECKING:
 
 
 def load(path: str | Path) -> list[dict[str, Any]]:
-    """One JSON object per line: {"query": "...", "relevant": ["source.md"], "filter": {...}}. Filter is optional."""
+    """One JSON object per line: {"query": "...", "relevant": ["source.md"], "filter": {...}}. Filter is optional.
+
+    "relevant" may also map each source to a grade, as in {"guide.md": 2, "faq.md": 1}.
+    """
     rows = [
         json.loads(line)
         for line in Path(path).read_text(encoding="utf-8").splitlines()
