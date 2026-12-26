@@ -34,6 +34,9 @@ from .types import (
 LOCAL = {"127.0.0.1", "localhost", "::1"}
 MAX_UPLOAD = 100_000_000
 MAX_BODY = 1_000_000
+OVERLOADED = "the database is overloaded and refused the request; try again in a moment"
+# Seconds. The server names none, so this is the longest pause the driver takes between its own retries.
+RETRY_AFTER = "10"
 logger = logging.getLogger("hybridrag")
 PAGE = Path(__file__).parent / "web" / "index.html"
 PAGE_POLICY = (
@@ -57,6 +60,11 @@ class AskRequest(BaseModel):
     user: str | None = Field(default=None, max_length=200)
     mode: Mode | None = None
     filter: dict[str, Any] | None = None
+
+
+def _overloaded(error: Exception) -> bool:
+    """Whether MongoDB shed the request. The driver has already retried what is safe to retry."""
+    return isinstance(error, PyMongoError) and error.has_error_label("SystemOverloadedError")
 
 
 def _keys(settings: Settings) -> dict[str, dict[str, Any]]:
@@ -157,6 +165,8 @@ def create_app(rag: HybridRAG, host: str = "127.0.0.1") -> FastAPI:
     @app.exception_handler(PyMongoError)
     async def database(_: Request, error: PyMongoError) -> JSONResponse:
         logger.error("the database failed: %s", error)
+        if _overloaded(error):
+            return JSONResponse({"error": OVERLOADED}, 503, {"Retry-After": RETRY_AFTER})
         return JSONResponse({"error": f"the database failed ({type(error).__name__})"}, 503)
 
     @app.exception_handler(RequestValidationError)
@@ -224,7 +234,10 @@ def create_app(rag: HybridRAG, host: str = "127.0.0.1") -> FastAPI:
             except (HybridRAGError, ValueError) as error:
                 yield f"event: error\ndata: {json.dumps(str(error))}\n\n"
             except Exception as error:
-                yield f"event: error\ndata: {json.dumps(f'the answer failed ({type(error).__name__}); see the server log')}\n\n"
+                said = f"the answer failed ({type(error).__name__}); see the server log"
+                if _overloaded(error):
+                    said = OVERLOADED
+                yield f"event: error\ndata: {json.dumps(said)}\n\n"
                 raise
 
         return StreamingResponse(

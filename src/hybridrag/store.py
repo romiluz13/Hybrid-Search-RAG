@@ -26,6 +26,9 @@ from .types import ConfigError, NotReadyError
 
 TEXT_INDEX = "chunks_text"
 REMEMBER_READY = 60.0
+# How a server says it has no Search: SearchNotEnabled, CommandNotSupported (7.0 outside Atlas), and an
+# unknown stage. Any other failure, such as overload or a missing permission, says nothing about Search.
+NO_SEARCH = (31082, 115, 40324)
 
 
 class Store:
@@ -200,6 +203,8 @@ class Store:
         try:
             return await collection.list_search_indexes()
         except OperationFailure as error:
+            if error.code not in NO_SEARCH:
+                raise
             raise ConfigError(
                 "this MongoDB has no Search. Run `hybridrag up` for a local one, or use an Atlas cluster."
             ) from error

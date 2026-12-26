@@ -230,4 +230,8 @@ async def _run(rag: HybridRAG, sources: Sources, call: ToolCall) -> str:
     except KeyError as error:
         return f"Error: the argument {error} is missing"
     except (ValueError, TypeError, HybridRAGError, OperationFailure) as error:
+        # An overload is not the model's mistake, and an answer written without the search would pass for
+        # "the knowledge base says nothing".
+        if isinstance(error, OperationFailure) and error.has_error_label("SystemOverloadedError"):
+            raise
         return f"Error: {error}"
