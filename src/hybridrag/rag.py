@@ -173,10 +173,14 @@ class HybridRAG:
                     {"_id": row["_id"]}, {"$set": {self.store.vector_path: vector}}
                 )
 
-            todo = {self.store.vector_path: None}
-            # By `_id`, so that a batch does not read all the memories that are done already.
-            while rows := await self.store.memories.find(todo).sort("_id", 1).limit(8).to_list():
-                todo["_id"] = {"$gt": rows[-1]["_id"]}
+            todo, after = {self.store.vector_path: None}, {}
+            while True:
+                found = self.store.memories.find(todo | after).sort("_id", 1).limit(8)
+                if not (rows := await found.to_list()) and not after:
+                    break
+                # By `_id`, so that a batch does not read all the memories that are done already. Then once
+                # more from the start: ids are random, so one written meanwhile can sort before this batch.
+                after = {"_id": {"$gt": rows[-1]["_id"]}} if rows else {}
                 # All of them finish before an error is raised, so that what was embedded is kept.
                 for outcome in await asyncio.gather(*map(embed, rows), return_exceptions=True):
                     if isinstance(outcome, BaseException):

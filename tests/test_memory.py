@@ -114,10 +114,39 @@ async def test_a_change_of_model_embeds_every_memory_once():
                 await changed.ensure_indexes()
                 await changed.db.command("profile", 0)
             assert sorted(asked) == sorted(texts)
-            # A batch that searched from the start again would read every migrated memory once more.
+            # Two passes over 20. A batch that searched from the start would read far more.
             reads = {"ns": f"{database}.memories", "op": "query"}
             assert (
-                sum([op["docsExamined"] async for op in rag.db["system.profile"].find(reads)]) == 20
+                sum([op["docsExamined"] async for op in rag.db["system.profile"].find(reads)]) <= 40
             )
+        finally:
+            await rag.db.client.drop_database(database)
+
+
+async def test_a_memory_written_during_a_change_of_model_is_embedded_too():
+    """A process still on the old model can add one that sorts before the batch being embedded."""
+    asked = []
+    database = f"hybridrag_test_{uuid.uuid4().hex[:8]}"
+    before = Settings(_env_file=None, mongodb_uri=URI, mongodb_database=database)
+    async with HybridRAG(before, embedder=WordEmbedder()) as rag:
+
+        class Other(WordEmbedder):
+            name = "other-model"
+
+            async def embed_chunks(self, chunks):
+                if not asked:
+                    early = await rag.db["memories"].find_one({}, {"_id": 0, "vectors": 0})
+                    await rag.db["memories"].insert_one(
+                        early | {"_id": "0", "id": "0", "text": "Written late"}
+                    )
+                asked.extend(chunks)
+                return await super().embed_chunks(chunks)
+
+        try:
+            await rag.ensure_indexes()
+            await rag.remember("Written early", user="dana")
+            async with HybridRAG(before, embedder=Other()) as changed:
+                await changed.ensure_indexes()
+            assert sorted(asked) == ["Written early", "Written late"]
         finally:
             await rag.db.client.drop_database(database)
