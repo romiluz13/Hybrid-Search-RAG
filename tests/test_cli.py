@@ -1,6 +1,8 @@
 import json
 
 import pytest
+from pymongo.asynchronous.collection import AsyncCollection
+from pymongo.errors import OperationFailure
 from scripted import ScriptedLLM
 from typer.testing import CliRunner
 
@@ -65,6 +67,21 @@ async def test_doctor_reports_and_exits_zero_when_healthy(env):
     result = await invoke("doctor")
     assert result.exit_code == 0, result.output
     assert "MongoDB" in result.output and "READY" in result.output
+
+
+@pytest.mark.parametrize(
+    "code, labels, said",
+    [(449, ["SystemOverloadedError"], "overloaded"), (13, [], "not allowed to ask")],
+    ids=["overloaded", "not allowed"],
+)
+async def test_a_refusal_is_not_blamed_on_a_stopped_server(env, monkeypatch, code, labels, said):
+    async def refuse(*_, **__):
+        raise OperationFailure("not allowed to ask", code, {"errorLabels": labels})
+
+    monkeypatch.setattr(AsyncCollection, "list_search_indexes", refuse)
+    failed = await invoke("search", "x")
+    assert failed.exit_code == 1 and said in failed.output
+    assert "Is it running" not in failed.output
 
 
 def test_metrics_match_a_worked_example():

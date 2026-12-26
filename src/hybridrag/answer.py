@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from pymongo.errors import OperationFailure
 
 from .llm import Chat, Tool, ToolCall
+from .store import overloaded
 from .types import Answer, Hit, HybridRAGError, Source
 
 if TYPE_CHECKING:
@@ -232,6 +233,6 @@ async def _run(rag: HybridRAG, sources: Sources, call: ToolCall) -> str:
     except (ValueError, TypeError, HybridRAGError, OperationFailure) as error:
         # An overload is not the model's mistake, and an answer written without the search would pass for
         # "the knowledge base says nothing".
-        if isinstance(error, OperationFailure) and error.has_error_label("SystemOverloadedError"):
+        if overloaded(error):
             raise
         return f"Error: {error}"

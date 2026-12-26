@@ -1,6 +1,7 @@
 import json
 
 from mcp import Client
+from pymongo.errors import OperationFailure
 
 from hybridrag.mcp_server import create_server
 
@@ -52,3 +53,13 @@ async def test_writes_are_opt_in_and_stay_inside_one_folder(rag, tmp_path):
         assert not (await client.call_tool("delete_document", {"source": "ok.md"})).is_error
         await rag.delete("sub/x.md")
     assert await rag.documents() == []
+
+
+async def test_an_agent_is_told_that_the_database_is_overloaded(rag, monkeypatch):
+    async def shed(*_, **__):
+        raise OperationFailure("shed", 449, {"errorLabels": ["SystemOverloadedError"]})
+
+    monkeypatch.setattr(rag.store.chunks, "aggregate", shed)
+    async with Client(create_server(rag)) as client:
+        refused = await client.call_tool("search", {"query": "x"})
+    assert refused.is_error and "overloaded" in refused.content[0].text
