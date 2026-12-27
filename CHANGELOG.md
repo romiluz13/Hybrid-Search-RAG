@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-27
+
+### Changed
+
+- The package, the license and the contact details name Rom Iluz, who wrote this project, and no longer MongoDB. Report a vulnerability or a conduct problem privately through the repository's Security tab.
+
 ## [1.1.1] - 2026-12-27
 
 ### Changed
@@ -228,6 +234,7 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| 1.1.2 | 2026-12-27 | The author and the contact are Rom Iluz, not MongoDB |
 | 1.1.1 | 2026-12-27 | No text lost while parsing, first ingest within a free key's limit, base URLs in `.env` need their key |
 | 1.1.0 | 2026-12-27 | Honest errors on overload, memories embedded one by one, graded nDCG |
 | 1.0.0 | 2026-12-25 | Rewrite on MongoDB 9: automated embeddings, versioned ingest, tenants, agent, memory, MCP |
@@ -238,7 +245,8 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 ---
 
-[Unreleased]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.4.0...v1.0.0

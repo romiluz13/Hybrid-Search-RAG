@@ -17,9 +17,9 @@ We take security vulnerabilities seriously. If you discover a security issue, pl
 
 **DO NOT** create a public GitHub issue for security vulnerabilities.
 
-Instead, please report security vulnerabilities by emailing:
+Instead, report it privately on GitHub: open the [Security tab](https://github.com/romiluz13/Hybrid-Search-RAG/security) and choose **Report a vulnerability**. Only the maintainer can read it.
 
-**security@mongodb.com**
+This is a personal project by Rom Iluz, not a MongoDB product, so please do not send reports about it to MongoDB.
 
 ### What to Include
 
