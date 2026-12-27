@@ -64,6 +64,15 @@ async def test_chunks_that_did_not_change_still_get_new_metadata(rag):
         assert (await rag.search("stable", filter={"year": year}))[0].source == "a.md"
 
 
+async def test_a_code_in_an_html_table_is_found_by_exact_search(rag, tmp_path):
+    (tmp_path / "errors.html").write_text(
+        "<table><tr><td>KX-4480</td><td>Locked account</td></tr></table>"
+    )
+    await rag.ingest(tmp_path)
+    for query in ("4480", "locked"):
+        assert [h.source for h in await rag.search(query, mode="text")] == ["errors.html"], query
+
+
 async def test_a_deleted_document_is_gone_and_can_come_back(rag):
     await rag.ingest_text("Secret recipe for bread.", source="bread.md")
     assert await rag.delete("bread.md") is True

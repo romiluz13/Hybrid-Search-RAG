@@ -30,9 +30,15 @@ class _Html(HTMLParser):
     """Keeps readable text and turns headings into Markdown headings."""
 
     SKIP = frozenset({"script", "style", "template", "noscript", "svg"})
-    BLOCK = frozenset(
-        {"p", "div", "li", "tr", "br", "section", "article", "table", "ul", "ol", "pre"}
-    )
+    # What a browser shows on a line of its own, and what it shows apart on the same line.
+    BLOCK = frozenset({
+        "address", "article", "aside", "blockquote", "body", "br", "caption", "center", "dd",
+        "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure",
+        "footer", "form", "header", "hgroup", "hr", "legend", "li", "main", "menu", "nav", "ol",
+        "optgroup", "p", "pre", "search", "section", "summary", "table", "tbody", "tfoot",
+        "thead", "title", "tr", "ul",
+    })  # fmt: skip
+    APART = frozenset({"td", "th", "button", "option"})
 
     def __init__(self) -> None:
         super().__init__()
@@ -46,12 +52,16 @@ class _Html(HTMLParser):
             self.out.append("\n\n" + "#" * int(tag[1]) + " ")
         elif tag in self.BLOCK:
             self.out.append("\n\n")
+        elif tag in self.APART:
+            self.out.append(" ")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in self.SKIP:
             self.skipping = max(0, self.skipping - 1)
         elif re.fullmatch(r"h[1-6]", tag) or tag in self.BLOCK:
             self.out.append("\n\n")
+        elif tag in self.APART:
+            self.out.append(" ")
 
     def handle_data(self, data: str) -> None:
         if not self.skipping:

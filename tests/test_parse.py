@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from hybridrag.parse import chunk, title_of
+from hybridrag.parse import chunk, read, title_of
 
 
 @pytest.mark.parametrize(
@@ -55,3 +55,17 @@ def test_a_very_long_heading_is_cut_between_words_and_the_rest_is_kept():
     assert " ".join(chunks[0].text.split()) == words
     assert len(chunks[0].heading) <= 200 and chunks[0].heading == title_of(f"# {words}")
     assert chunks[1].text == f"{chunks[0].heading} > Part\n\nBody."
+
+
+def read_html(folder, html):
+    (folder / "page.html").write_text(html, encoding="utf-8")
+    return read(folder / "page.html")
+
+
+def test_neighbouring_html_elements_are_not_joined_into_one_word(tmp_path):
+    rows = "<table><tr><th>Code</th><th>Meaning</th></tr><tr><td>KX-4480</td><td>Locked</td></tr></table>"
+    assert read_html(tmp_path, rows).split() == ["Code", "Meaning", "KX-4480", "Locked"]
+    for tag in ("dt", "dd", "blockquote", "header", "nav", "main", "footer", "figcaption", "title"):
+        found = read_html(tmp_path, f"one<{tag}>two</{tag}>three")
+        assert found.split() == ["one", "two", "three"], tag
+    assert read_html(tmp_path, "<p>un<b>break</b>able</p>").split() == ["unbreakable"]
