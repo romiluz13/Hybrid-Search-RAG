@@ -13,6 +13,9 @@ TEXT = {".md", ".markdown", ".mdx", ".txt", ".rst"}
 HTML = {".html", ".htm"}
 OFFICE = {".docx", ".pptx", ".xlsx"}
 SUPPORTED = TEXT | HTML | {".pdf"}
+# Raise this when the same text gives other chunks, so that sources ingested before are cut again.
+CHUNKER = 2
+MAX_HEADING = 200
 _HEADING = re.compile(r"(#{1,6})\s+(\S.*)")
 _FENCE = re.compile(r"^\s*(```|~~~)")
 
@@ -85,8 +88,11 @@ def read(path: Path) -> str:
     raise ConfigError(f"{suffix or 'files without an extension'} is not supported")
 
 
-def _heading(line: str) -> tuple[int, str] | None:
-    """The level and text of a Markdown heading. Closing marks only count after a space, so "C#" stays."""
+def _heading(line: str) -> tuple[int, str, str] | None:
+    """The level and text of a Markdown heading, and what is too long for a heading path.
+
+    Closing marks only count after a space, so "C#" stays.
+    """
     match = _HEADING.match(line)
     if not match:
         return None
@@ -94,7 +100,11 @@ def _heading(line: str) -> tuple[int, str] | None:
     bare = text.rstrip("#")
     if bare and bare[-1].isspace():
         text = bare.rstrip()
-    return len(match[1]), text[:200]
+    if len(text) <= MAX_HEADING:
+        return len(match[1]), text, ""
+    end = text.rfind(" ", 0, MAX_HEADING + 1)
+    end = end if end > 0 else MAX_HEADING
+    return len(match[1]), text[:end].rstrip(), text[end:].strip()
 
 
 def _pieces(text: str, limit: int) -> list[str]:
@@ -121,7 +131,7 @@ def _pieces(text: str, limit: int) -> list[str]:
 
 def chunk(markdown: str, limit: int) -> list[Chunk]:
     """Split by heading, then by size. Each chunk starts with its heading path."""
-    sections: list[tuple[str | None, list[str]]] = [(None, [])]
+    sections: list[tuple[int, str | None, list[str]]] = [(0, None, [])]
     trail: list[tuple[int, str]] = []
     fenced = False
     for line in markdown.replace("\r\n", "\n").split("\n"):
@@ -129,14 +139,19 @@ def chunk(markdown: str, limit: int) -> list[Chunk]:
             fenced = not fenced
         heading = None if fenced else _heading(line)
         if heading:
-            trail = [(n, t) for n, t in trail if n < heading[0]] + [heading]
-            sections.append((" > ".join(t for _, t in trail), []))
+            level, text, rest = heading
+            trail = [(n, t) for n, t in trail if n < level] + [(level, text)]
+            sections.append((level, " > ".join(t for _, t in trail), [rest] if rest else []))
         else:
-            sections[-1][1].append(line)
+            sections[-1][2].append(line)
     chunks = []
-    for path, lines in sections:
+    levels = [level for level, _, _ in sections[1:]] + [0]
+    for (level, path, lines), following in zip(sections, levels, strict=True):
         body = "\n".join(lines).strip()
         if not body:
+            # The path of a deeper heading repeats this one. Without one, this is the only place it can be found.
+            if path and following <= level:
+                chunks.append(Chunk(text=path, heading=path))
             continue
         for piece in _pieces(body, limit):
             if piece:

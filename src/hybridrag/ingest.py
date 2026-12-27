@@ -27,10 +27,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import bson
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from .parse import chunk, title_of
+from .parse import CHUNKER, Chunk, chunk, title_of
 from .store import OVERLOADED, TEXT_INDEX, Store, overloaded
 from .types import IngestResult
 from .voyage import Embedder
@@ -201,7 +202,12 @@ class Ingestor:
         s, settings, document_id = self.store, self.store.settings, self._document_id(item)
         version = {
             "fingerprint": digest(
-                item.text, item.metadata, item.title, s.embedded_by, settings.chunk_chars
+                CHUNKER,
+                item.text,
+                item.metadata,
+                item.title,
+                s.embedded_by,
+                settings.chunk_chars,
             ),
             "title": item.title or title_of(item.text),
             "metadata": item.metadata,
@@ -231,6 +237,9 @@ class Ingestor:
                 status="failed",
                 error=f"{len(chunks)} chunks; at most {MAX_CHUNKS} fit in one document. Split it, or raise CHUNK_CHARS",
             )
+        if before and await self._kept(before, version, chunks):
+            n = len(chunks)
+            return IngestResult(source=item.source, status="unchanged", chunks=n, searchable=n)
         now = datetime.now(UTC)
         new = {
             "workspace": self.workspace,
@@ -303,6 +312,34 @@ class Ingestor:
         if not saved.matched_count:
             raise _Lost("deleted or taken over meanwhile")
         return _Written(document_id, stamp, len(ids), texts[0], vectors[0])
+
+    async def _kept(
+        self, doc: dict[str, Any], version: dict[str, Any], chunks: list[Chunk]
+    ) -> bool:
+        """Keep the version that readers see if the new one would be the same, chunk for chunk.
+
+        That is how most sources look after a release that cuts text differently. Embedding them again
+        would cost money and change nothing.
+        """
+
+        def rest(
+            saved: dict[str, Any],
+        ) -> bytes:  # as stored, so True is not 1 and a date is itself
+            return bson.encode({k: saved.get(k) for k in ("title", "metadata", "embedded_by")})
+
+        if doc.get("open") or doc["chunks"] != len(chunks) or rest(doc) != rest(version):
+            return False
+        if version["graph"] and not doc.get("graph"):
+            return False
+        shown = {"ingest_id": doc["current_ingest_id"]}
+        stored = self.store.chunks.find(shown, {"heading": 1, "text": 1}).sort("position", 1)
+        if [Chunk(c["text"], c["heading"]) async for c in stored] != chunks:
+            return False
+        kept = await self.store.documents.update_one(
+            {"_id": doc["_id"], "current_ingest_id": doc["current_ingest_id"], "open": None},
+            {"$set": {"fingerprint": version["fingerprint"]}},
+        )
+        return bool(kept.matched_count)
 
     async def _relations(
         self, doc: dict[str, Any], texts: list[str], extract: Extract

@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime
 
 import pytest
 
@@ -26,6 +27,41 @@ async def test_ingesting_a_changed_source_replaces_it(rag):
 async def test_ingesting_the_same_content_again_does_nothing(rag):
     await rag.ingest_text("Stable text.", source="a.md")
     assert (await rag.ingest_text("Stable text.", source="a.md")).status == "unchanged"
+
+
+async def test_only_files_that_an_older_release_cut_differently_are_embedded_again(
+    rag, monkeypatch
+):
+    runbook = "# Runbook\n\n## Call Dana\n\n## Next\n\nBody."
+    dated = {"year": datetime(2026, 1, 1)}
+    await rag.ingest_text("# Same\n\nStable text.", source="same", metadata=dated)
+    await rag.ingest_text(runbook, source="lost")
+    # What 1.1.0 left behind: another fingerprint, and no chunk for the heading without text.
+    mine = {"workspace": rag.workspace}
+    await rag.store.documents.update_many(mine, {"$set": {"fingerprint": "from 1.1.0"}})
+    await rag.store.chunks.delete_one(mine | {"text": "Runbook > Call Dana"})
+    await rag.store.documents.update_one(mine | {"source": "lost"}, {"$set": {"chunks": 1}})
+    embedded, embed = [], rag.embedder.embed_chunks
+
+    async def noted(chunks):
+        embedded.extend(chunks)
+        return await embed(chunks)
+
+    monkeypatch.setattr(rag.embedder, "embed_chunks", noted)
+    same = await rag.ingest_text("# Same\n\nStable text.", source="same", metadata=dated)
+    assert (same.status, same.chunks, same.searchable) == ("unchanged", 1, 1)
+    assert embedded == []
+    lost = await rag.ingest_text(runbook, source="lost")
+    assert (lost.status, lost.chunks) == ("ready", 2)
+    assert "Dana" in (await rag.search("call Dana", mode="text"))[0].text
+
+
+async def test_chunks_that_did_not_change_still_get_new_metadata(rag):
+    await rag.ingest_text("Stable text.", source="a.md", metadata={"year": 1})
+    for year in (2, True):
+        again = await rag.ingest_text("Stable text.", source="a.md", metadata={"year": year})
+        assert again.status == "ready"
+        assert (await rag.search("stable", filter={"year": year}))[0].source == "a.md"
 
 
 async def test_a_deleted_document_is_gone_and_can_come_back(rag):

@@ -32,3 +32,26 @@ def test_a_hostile_line_is_parsed_in_linear_time():
 )
 def test_headings(line, title):
     assert title_of(line) == title
+
+
+def test_a_heading_with_nothing_under_it_is_kept():
+    runbook = "# Runbook\n\nIntro.\n\n## Escalation: call Dana on 555-1234\n\n## Next\n\nBody."
+    assert [c.text for c in chunk(runbook, 2000)] == [
+        "Runbook\n\nIntro.",
+        "Runbook > Escalation: call Dana on 555-1234",
+        "Runbook > Next\n\nBody.",
+    ]
+    # A heading with headings under it is in the path of the first one, so it needs no chunk of its own.
+    questions = "# FAQ\n## Is it free?\n## Does it scale?"
+    assert [c.text for c in chunk(questions, 2000)] == [
+        "FAQ > Is it free?",
+        "FAQ > Does it scale?",
+    ]
+
+
+def test_a_very_long_heading_is_cut_between_words_and_the_rest_is_kept():
+    words = " ".join(f"word{n}" for n in range(60))
+    chunks = chunk(f"# {words}\n\n## Part\n\nBody.", 2000)
+    assert " ".join(chunks[0].text.split()) == words
+    assert len(chunks[0].heading) <= 200 and chunks[0].heading == title_of(f"# {words}")
+    assert chunks[1].text == f"{chunks[0].heading} > Part\n\nBody."
