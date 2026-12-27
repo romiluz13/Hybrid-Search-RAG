@@ -7,11 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.1] - 2026-12-27
+## [1.1.0] - 2026-12-27
+
+### Added
+
+- `hybridrag eval` and `evaluate` accept grades: `"relevant": {"a.md": 2, "b.md": 1}`. A grade of 0 means not relevant.
 
 ### Changed
 
-- `hybridrag eval` and `evaluate` accept grades: `"relevant": {"a.md": 2, "b.md": 1}`. A grade of 0 means not relevant.
 - The agent stops with the error when MongoDB refuses a search because it is overloaded. Before, the model got the error as text and could answer without the search.
 - The REST API answers a request that fails on overload with 503 and `Retry-After: 10`. The command line and the MCP server say that the database is overloaded. An ingest says it in the result of each file it could not store.
 
@@ -199,7 +202,7 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| 1.0.1 | 2026-12-27 | Honest errors on overload, memories embedded one by one, graded nDCG |
+| 1.1.0 | 2026-12-27 | Honest errors on overload, memories embedded one by one, graded nDCG |
 | 1.0.0 | 2026-12-25 | Rewrite on MongoDB 9: automated embeddings, versioned ingest, tenants, agent, memory, MCP |
 | 0.4.0 | 2026-08-19 | Latest-first fusion, native reranking, typed filters, index lifecycle, Automated Embedding |
 | 0.3.0 | 2025-01-20 | MongoDB 8.2 Lexical Prefilters, voyage-4-large |
@@ -208,8 +211,8 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 ---
 
-[Unreleased]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.0.1...HEAD
-[1.0.1]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.0.0...v1.0.1
+[Unreleased]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.4.0...v1.0.0
 [0.4.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.2.0...v0.3.0
