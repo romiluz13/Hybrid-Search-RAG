@@ -70,7 +70,7 @@ Name the fields you filter on once: put `FILTER_FIELDS=team,tenant` in `.env` an
 claude mcp add hybridrag -- hybridrag mcp
 ```
 
-Settings come from the environment or from `.env` in the folder where the agent starts.
+Settings come from the environment or from `.env` in the folder where the agent starts. A base URL in that file, such as `VOYAGE_BASE_URL`, is used only [together with its key](docs/guide.md#settings). Start the agent only in folders you trust: their `.env` can still choose the database.
 
 Any MCP client can search the knowledge base, read around a passage, follow relations and recall memories. It can only read, unless you start it with `--allow-writes ./knowledge`.
 
