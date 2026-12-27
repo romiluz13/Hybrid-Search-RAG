@@ -10,7 +10,7 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-authors = [{ name = "MongoDB", email = "devrel@mongodb.com" }]
+authors = [{ name = "Rom Iluz" }]
 keywords = ["rag", "hybrid-search", "mongodb", "vector-search", "agents", "mcp", "knowledge-base", "voyage-ai"]
 classifiers = [
   "Development Status :: 4 - Beta",
