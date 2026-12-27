@@ -32,13 +32,16 @@ async def test_graph_search_reaches_a_passage_that_shares_no_words_with_the_ques
 
 
 async def test_the_same_documents_give_the_same_order_every_time(rag):
+    # All three weigh the same in the graph, so the search decides the order. The question shares a
+    # clearly different number of words with each: two that share none are ordered by the noise of
+    # the quantized vector index, which moves whenever anything else is written.
     async def ranks(n):
         copy = await build(rag.scoped(workspace=f"{rag.workspace}-{n}"))
-        hits = await copy.search("Orion", mode="graph")
+        hits = await copy.search("Team Falcon sits in Haifa", mode="graph")
         return [(h.source, h.ranks["graph"]) for h in hits]
 
     first, *others = await asyncio.gather(*(ranks(n) for n in range(8)))
-    assert first[0] == ("orion", 1)
+    assert first == [("falcon", 1), ("lyra", 2), ("orion", 3)]
     assert all(other == first for other in others)
 
 
