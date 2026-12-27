@@ -170,6 +170,8 @@ Write one question per line with the sources that answer it, then compare modes:
 hybridrag eval questions.jsonl
 ```
 
+If one source answers better than another, give each a grade instead: `"relevant": {"annual-leave.md": 2, "faq.md": 1}`. nDCG then counts the grades, as BEIR does, and grade 0 means not relevant.
+
 Thirty real questions tell you more than any public benchmark.
 
 ## Settings

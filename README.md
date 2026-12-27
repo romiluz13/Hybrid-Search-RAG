@@ -89,9 +89,10 @@ nDCG@10 on MongoDB 9.0.9 with automated `voyage-4-large` embeddings. Higher is b
 |---|---|---|---|
 | Exact names, 300 over the Python reference | 0.817 | 0.986 | **0.995** |
 | Scientific claims, SciFact | 0.685 | **0.815** | 0.813 |
-| Health questions, NFCorpus | 0.322 | **0.424** | 0.423 |
 
 Hybrid search helps most when people look up exact names. On natural questions a strong embedding model does the work, and hybrid costs you almost nothing. Vector search is approximate, so the same run can differ by 0.003. Reproduce this with [`evals/benchmark.py`](evals/benchmark.py), or run `hybridrag eval` on your own questions.
+
+Health questions from NFCorpus are no longer in this table. NFCorpus grades its relevant documents 1 or 2, and the benchmark of 1.0.0 counted every one as 1, so the figures we published were not the nDCG that BEIR reports. We have not measured them again yet.
 
 ## Read more
 

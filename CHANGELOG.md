@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-27
+
+### Changed
+
+- `hybridrag eval` and `evaluate` accept grades: `"relevant": {"a.md": 2, "b.md": 1}`. A grade of 0 means not relevant.
+- The agent stops with the error when MongoDB refuses a search because it is overloaded. Before, the model got the error as text and could answer without the search.
+- The REST API answers an overload with 503 and `Retry-After: 10`. The command line and the MCP server say that the database is overloaded.
+
+### Fixed
+
+- The benchmark counted every relevant document as 1 in nDCG. NFCorpus grades them 1 or 2, so the NFCorpus figures published with 1.0.0 were wrong. They are removed from the README until they are measured again. SciFact and the Python reference have one grade and are not affected.
+- The benchmark reused one database per dataset, so documents you had removed stayed searchable. Each run now ingests into its own database and drops it, so it embeds the corpus again.
+- An overloaded MongoDB, or a role that may not list search indexes, was reported as "this MongoDB has no Search". You now get the real error.
+- The command line no longer asks whether MongoDB is running when the server itself answered with an error.
+- With `EMBEDDING=client`, changing the model made `hybridrag setup` send memories of different users and workspaces to the context model as one document, so each vector was shaped by the others. No text was shown to anyone. Each memory is now embedded alone, with one model call each.
+
+### Upgrading
+
+Only if you changed the client embedding model on 1.0.0 and have memories: embed them again. In `mongosh`, in your HybridRAG database, run `db.memories.updateMany({}, {$unset: {vectors: ""}})`, then `hybridrag setup`. Until setup finishes, `recall` can miss memories.
+
 ## [1.0.0] - 2026-12-25
 
 A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you upgrade: the API changed and documents must be ingested again.
@@ -178,6 +198,7 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| 1.0.1 | 2026-12-27 | Honest errors on overload, memories embedded one by one, graded nDCG |
 | 1.0.0 | 2026-12-25 | Rewrite on MongoDB 9: automated embeddings, versioned ingest, tenants, agent, memory, MCP |
 | 0.4.0 | 2026-08-19 | Latest-first fusion, native reranking, typed filters, index lifecycle, Automated Embedding |
 | 0.3.0 | 2025-01-20 | MongoDB 8.2 Lexical Prefilters, voyage-4-large |
@@ -186,7 +207,8 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 ---
 
-[Unreleased]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.4.0...v1.0.0
 [0.4.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.2.0...v0.3.0
