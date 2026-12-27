@@ -72,10 +72,10 @@ def read(path: Path) -> str:
     """Return a file's text as Markdown. Raises if the file cannot be read as its type."""
     suffix = path.suffix.lower()
     if suffix in TEXT:
-        return path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8-sig")
     if suffix in HTML:
         parser = _Html()
-        parser.feed(path.read_text(encoding="utf-8"))
+        parser.feed(path.read_text(encoding="utf-8-sig"))
         parser.close()
         return "".join(parser.out)
     if suffix == ".pdf" or suffix in OFFICE:

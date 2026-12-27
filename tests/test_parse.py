@@ -73,3 +73,12 @@ def test_neighbouring_html_elements_are_not_joined_into_one_word(tmp_path):
 
 def test_html_that_ends_in_the_middle_of_something_keeps_its_last_words(tmp_path):
     assert read_html(tmp_path, "<p>Yearly report: Profit R&D").split()[-2:] == ["Profit", "R&D"]
+
+
+@pytest.mark.parametrize("name", ["a.md", "a.html"])
+def test_a_byte_order_mark_does_not_hide_the_first_heading(name, tmp_path):
+    (tmp_path / name).write_text("# Keys\n\nRotate them.", encoding="utf-8-sig")
+    (found,) = chunk(read(tmp_path / name), 2000)
+    assert "\ufeff" not in found.text
+    if name == "a.md":
+        assert found.heading == "Keys"
