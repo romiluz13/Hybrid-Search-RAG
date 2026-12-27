@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from opentelemetry import trace
-from pymongo import UpdateOne
 from pymongo.errors import OperationFailure
 
 from . import answer, filters, graph, parse, search
@@ -164,18 +163,28 @@ class HybridRAG:
 
     async def ensure_indexes(self, timeout: float = 300) -> None:
         """Create the search indexes and wait until they answer. Run once per database, or after settings change."""
-        if self.embedder:
+        if embedder := self.embedder:
             # Memories have no source to ingest again, so a change of model embeds them here. This comes
-            # first, so an index that is reported ready contains them.
-            todo = {self.store.vector_path: None}
-            while rows := await self.store.memories.find(todo).limit(100).to_list():
-                vectors = await self.embedder.embed_chunks([row["text"] for row in rows])
-                await self.store.memories.bulk_write(
-                    [
-                        UpdateOne({"_id": row["_id"]}, {"$set": {self.store.vector_path: vector}})
-                        for row, vector in zip(rows, vectors, strict=True)
-                    ]
+            # first, so an index that is reported ready contains them. Each is embedded alone: a context
+            # model reads the texts of one call as one document, and these belong to different users.
+            async def embed(row: dict[str, Any]) -> None:
+                vector = (await embedder.embed_chunks([row["text"]]))[0]
+                await self.store.memories.update_one(
+                    {"_id": row["_id"]}, {"$set": {self.store.vector_path: vector}}
                 )
+
+            todo, after = {self.store.vector_path: None}, {}
+            while True:
+                found = self.store.memories.find(todo | after).sort("_id", 1).limit(8)
+                if not (rows := await found.to_list()) and not after:
+                    break
+                # By `_id`, so that a batch does not read all the memories that are done already. Then once
+                # more from the start: ids are random, so one written meanwhile can sort before this batch.
+                after = {"_id": {"$gt": rows[-1]["_id"]}} if rows else {}
+                # All of them finish before an error is raised, so that what was embedded is kept.
+                for outcome in await asyncio.gather(*map(embed, rows), return_exceptions=True):
+                    if isinstance(outcome, BaseException):
+                        raise outcome
         await self.store.ensure_indexes(timeout)
 
     # Knowledge base
