@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import os
+import sys
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -190,6 +191,7 @@ async def test_a_large_unfinished_ingest_hides_nothing_and_repair_completes_it(r
     )
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS refuses a file name that is not UTF-8")
 async def test_a_file_that_cannot_be_stored_does_not_stop_the_others(rag, tmp_path):
     (tmp_path / "a.md").write_text("Good one.")
     (tmp_path / os.fsdecode(b"bad\xff.md")).write_text("Odd name.")
