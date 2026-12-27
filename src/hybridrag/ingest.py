@@ -29,10 +29,10 @@ from typing import Any
 
 import bson
 from pymongo import ReturnDocument
-from pymongo.errors import DuplicateKeyError, PyMongoError
+from pymongo.errors import DuplicateKeyError, OperationFailure, PyMongoError
 
 from .parse import CHUNKER, Chunk, chunk, title_of
-from .store import OVERLOADED, TEXT_INDEX, Store, overloaded
+from .store import OVERLOADED, TEXT_INDEX, Store, overloaded, rate_limited
 from .types import IngestResult
 from .voyage import Embedder
 
@@ -442,13 +442,24 @@ class Ingestor:
             rows = await s.chunks.aggregate(pipeline)
             return Counter({row["_id"]: row["n"] async for row in rows})
 
+        # The text index first, because asking it is free.
         delay = 0.2
-        while True:
-            by_both = (await ask(by_vector)) & (await ask(by_text))
-            if by_both.total() >= total or time.monotonic() > deadline:
-                return by_both
+        while (in_text := await ask(by_text)).total() < total and time.monotonic() < deadline:
             await asyncio.sleep(delay)
             delay = min(delay * 1.5, 2)
+        in_both: Counter[str] = Counter()
+        pauses = s.pauses()
+        while in_text and in_both.total() < total:
+            pause, left = next(pauses), deadline - time.monotonic()
+            await asyncio.sleep(max(0, min(pause, left)))
+            try:
+                in_both |= in_text & await ask(by_vector)
+            except OperationFailure as error:
+                if not rate_limited(error):
+                    raise
+            if pause >= left:
+                break
+        return in_both
 
     async def _switch(self, run: str, w: _Written) -> dict[str, Any] | None:
         """Show the new version. Returns the document, or None if it is no longer ours."""

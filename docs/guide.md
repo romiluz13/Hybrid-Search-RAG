@@ -38,6 +38,8 @@ await rag.delete("api/keys.md")    # or delete(id=...) when tenants share a name
 await rag.read(hit.chunk_id)       # a passage with its neighbours
 ```
 
+With automated embeddings, each check for new content is an embedding request, so the library asks the text index first and the vector index rarely: after 3 seconds, then after 6, 18 and every 30. If the Voyage rate limit is reached meanwhile, it keeps waiting until `READY_TIMEOUT`. A search does not wait: it fails with "rate limit exceeded". A key without a payment method allows [3 requests a minute](https://www.mongodb.com/docs/voyageai/api-reference/overview).
+
 One document can have at most 10,000 chunks. A changed file or changed metadata makes a new version with its own chunks, which are embedded again. Relations of text that did not change are kept.
 
 Built in: Markdown, text, HTML, and PDFs with a text layer. Install `mongodb-hybridrag[docling]` for scans, Word, PowerPoint and Excel.

@@ -28,6 +28,8 @@ hybridrag search "KX-4480"
    VPN errors > KX-4480 The account is locked after five failed sign-ins. Wait 30 minutes.
 ```
 
+A new Voyage key without a payment method allows [3 requests a minute](https://www.mongodb.com/docs/voyageai/api-reference/overview). These commands use exactly 3: one embeds the file, one checks that it can be found, one searches. If the next search says "rate limit exceeded", wait a minute. For a folder of documents, add a payment method first.
+
 Add a model to get answers. Use Claude with `ANTHROPIC_API_KEY`, or any OpenAI-compatible endpoint, including a local one:
 
 ```bash

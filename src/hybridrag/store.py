@@ -15,6 +15,7 @@ import hashlib
 import json
 import re
 import time
+from collections.abc import Iterator
 from typing import Any
 
 from pymongo import ASCENDING, AsyncMongoClient
@@ -29,6 +30,11 @@ REMEMBER_READY = 60.0
 # How a server says it has no Search: SearchNotEnabled, CommandNotSupported (7.0 outside Atlas), and an
 # unknown stage. Any other failure, such as overload or a missing permission, says nothing about Search.
 NO_SEARCH = (31082, 115, 40324)
+# Seconds before each question to the vector index while waiting for new text. With automated embeddings
+# every question is an embedding request, and a Voyage key without a payment method allows 3 a minute.
+# New text is usually there within 3 seconds, and the longest pause leaves requests for the text itself.
+PAUSES = (0, 0.2, 0.3, 0.5, 0.7, 1, 1.5, 2)
+PAUSES_AUTO = (3, 6, 18, 30)
 OVERLOADED = "the database is overloaded and refused the request; try again in a moment"
 
 
@@ -39,6 +45,11 @@ def overloaded(error: Exception) -> bool:
     connection, which is what a stopped server looks like.
     """
     return isinstance(error, OperationFailure) and error.has_error_label("SystemOverloadedError")
+
+
+def rate_limited(error: OperationFailure) -> bool:
+    """Whether the embedding service refused a question to an automated index because of its rate limit."""
+    return "rate limit exceeded" in str(error).lower() and not overloaded(error)
 
 
 class Store:
@@ -73,6 +84,13 @@ class Store:
         if self.auto:
             return {"path": "text", "query": {"text": text}}
         return {"path": self.vector_path, "queryVector": vector}
+
+    def pauses(self) -> Iterator[float]:
+        """How long to wait before each question to a vector index, without end."""
+        pauses = PAUSES_AUTO if self.auto else PAUSES
+        yield from pauses
+        while True:
+            yield pauses[-1]
 
     def _definitions(self) -> list[tuple[Any, str, str, dict[str, Any]]]:
         embedded: dict[str, Any] = (

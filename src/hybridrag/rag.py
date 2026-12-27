@@ -19,7 +19,7 @@ from . import answer, filters, graph, parse, search
 from .config import Settings
 from .ingest import Ingestor, Item
 from .llm import LLM, connect
-from .store import TEXT_INDEX, Store, overloaded
+from .store import TEXT_INDEX, Store, overloaded, rate_limited
 from .types import (
     Answer,
     ConfigError,
@@ -540,23 +540,28 @@ class HybridRAG:
             "text": text,
             "created_at": datetime.now(UTC),
         }
+        vector = None
         if self.embedder:
             vector = (await self.embedder.embed_chunks([text]))[0]
             row["vectors"] = {self.store.embedded_by: vector}
         await self.store.memories.insert_one({"_id": row["id"], **row})
         deadline = time.monotonic() + self.settings.ready_timeout
-        try:
-            while not await self._find_memories(text, {"id": row["id"]}, 1):
-                if time.monotonic() > deadline:
-                    raise NotReadyError("the memory was saved but is not searchable yet")
-                await asyncio.sleep(0.2)
-        except OperationFailure as error:
-            if not overloaded(error):
-                raise
-            # Saying only "overloaded, try again" here would store it twice.
-            raise NotReadyError(
-                "the memory was saved, but the database is too overloaded to confirm that it can be found"
-            ) from error
+        for pause in self.store.pauses():
+            left = deadline - time.monotonic()
+            await asyncio.sleep(max(0, min(pause, left)))
+            try:
+                if await self._find_memories(text, {"id": row["id"]}, 1, vector):
+                    break
+            except OperationFailure as error:
+                if overloaded(error):
+                    # Saying only "overloaded, try again" here would store it twice.
+                    raise NotReadyError(
+                        "the memory was saved, but the database is too overloaded to confirm that it can be found"
+                    ) from error
+                if not rate_limited(error):
+                    raise
+            if pause >= left:
+                raise NotReadyError("the memory was saved but is not searchable yet")
         return Memory.model_validate(row)
 
     async def recall(self, query: str, *, user: str = "default", k: int = 5) -> list[Memory]:
@@ -564,8 +569,11 @@ class HybridRAG:
         await self.store.require(self.store.memory_index)
         return await self._find_memories(query, self._owner(user=user), k)
 
-    async def _find_memories(self, query: str, where: dict[str, Any], k: int) -> list[Memory]:
-        vector = await self.embedder.embed_query(query) if self.embedder else None
+    async def _find_memories(
+        self, query: str, where: dict[str, Any], k: int, vector: list[float] | None = None
+    ) -> list[Memory]:
+        if self.embedder and vector is None:
+            vector = await self.embedder.embed_query(query)
         stage = {
             "index": self.store.memory_index,
             **self.store.vector_query(query, vector),
