@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
@@ -17,7 +18,7 @@ SUPPORTED = TEXT | HTML | {".pdf"}
 CHUNKER = 2
 MAX_HEADING = 200
 _HEADING = re.compile(r"(#{1,6})\s+(\S.*)")
-_FENCE = re.compile(r"^\s*(```|~~~)")
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 
 
 @dataclass
@@ -118,6 +119,20 @@ def _heading(line: str) -> tuple[int, str, str] | None:
     return len(match[1]), text[:end].rstrip(), text[end:].strip()
 
 
+def _lines(markdown: str) -> Iterator[tuple[str, tuple[int, str, str] | None]]:
+    """Every line, with its heading if it is one. Lines inside a code block are not headings."""
+    fence = ""
+    for line in markdown.replace("\r\n", "\n").split("\n"):
+        mark = _FENCE.match(line)
+        if fence:
+            # It ends at the same mark, at least as long and alone on its line.
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark and not (mark[1][0] == "`" and "`" in mark[2]):
+            fence = mark[1]
+        yield line, None if fence else _heading(line)
+
+
 def _pieces(text: str, limit: int) -> list[str]:
     """Split text that is too long at the best boundary available: paragraph, line, sentence, word."""
     text = text.strip()
@@ -144,11 +159,7 @@ def chunk(markdown: str, limit: int) -> list[Chunk]:
     """Split by heading, then by size. Each chunk starts with its heading path."""
     sections: list[tuple[int, str | None, list[str]]] = [(0, None, [])]
     trail: list[tuple[int, str]] = []
-    fenced = False
-    for line in markdown.replace("\r\n", "\n").split("\n"):
-        if _FENCE.match(line):
-            fenced = not fenced
-        heading = None if fenced else _heading(line)
+    for line, heading in _lines(markdown):
         if heading:
             level, text, rest = heading
             trail = [(n, t) for n, t in trail if n < level] + [(level, text)]
@@ -172,7 +183,4 @@ def chunk(markdown: str, limit: int) -> list[Chunk]:
 
 
 def title_of(markdown: str) -> str | None:
-    for line in markdown.splitlines():
-        if heading := _heading(line):
-            return heading[1]
-    return None
+    return next((heading[1] for _, heading in _lines(markdown) if heading), None)

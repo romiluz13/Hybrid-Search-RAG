@@ -23,6 +23,7 @@ def test_no_chunk_is_longer_than_the_limit_and_no_text_is_lost(text):
 def test_a_hostile_line_is_parsed_in_linear_time():
     start = time.monotonic()
     chunk("# a" + " " * 300_000 + "b\n" + "#" * 300_000 + "\n# a" + " #" * 150_000, 2000)
+    chunk("`" * 300_000 + "a" * 300_000 + "`\n" + " " * 300_000 + "~", 2000)
     assert time.monotonic() - start < 1
 
 
@@ -82,3 +83,22 @@ def test_a_byte_order_mark_does_not_hide_the_first_heading(name, tmp_path):
     assert "\ufeff" not in found.text
     if name == "a.md":
         assert found.heading == "Keys"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "````markdown\n```bash\n# not a heading\n```\n# nor this\n````",
+        "~~~\n```\n# not a heading\n~~~",
+        "```bash\n# not a heading\n``` not the end\n# nor this\n```",
+    ],
+)
+def test_a_code_block_ends_only_at_its_own_fence(code):
+    chunks = chunk(f"{code}\n\n# Real\n\nBody.", 2000)
+    assert [c.heading for c in chunks] == [None, "Real"]
+    assert title_of(f"{code}\n\n# Real") == "Real"
+
+
+def test_a_line_that_starts_with_inline_code_opens_no_code_block():
+    chunks = chunk("```uv sync``` installs it.\n\n# Next\n\nBody.", 2000)
+    assert [c.heading for c in chunks] == [None, "Next"]
