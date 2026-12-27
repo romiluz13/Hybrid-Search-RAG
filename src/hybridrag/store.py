@@ -18,7 +18,7 @@ import time
 from typing import Any
 
 from pymongo import ASCENDING, AsyncMongoClient
-from pymongo.errors import CollectionInvalid, OperationFailure
+from pymongo.errors import CollectionInvalid, OperationFailure, PyMongoError
 from pymongo.operations import SearchIndexModel
 
 from .config import Settings
@@ -26,6 +26,15 @@ from .types import ConfigError, NotReadyError
 
 TEXT_INDEX = "chunks_text"
 REMEMBER_READY = 60.0
+# How a server says it has no Search: SearchNotEnabled, CommandNotSupported (7.0 outside Atlas), and an
+# unknown stage. Any other failure, such as overload or a missing permission, says nothing about Search.
+NO_SEARCH = (31082, 115, 40324)
+OVERLOADED = "the database is overloaded and refused the request; try again in a moment"
+
+
+def overloaded(error: Exception) -> bool:
+    """Whether MongoDB shed the request. The driver has already retried what is safe to retry."""
+    return isinstance(error, PyMongoError) and error.has_error_label("SystemOverloadedError")
 
 
 class Store:
@@ -200,6 +209,8 @@ class Store:
         try:
             return await collection.list_search_indexes()
         except OperationFailure as error:
+            if error.code not in NO_SEARCH:
+                raise
             raise ConfigError(
                 "this MongoDB has no Search. Run `hybridrag up` for a local one, or use an Atlas cluster."
             ) from error

@@ -138,6 +138,8 @@ A memory can be recalled as soon as `remember` returns. `forget(memory.id, user=
 
 Uploads are limited to 100 MB per call, other requests to 1 MB. A search returns at most 50 hits.
 
+A 503 with `Retry-After` means MongoDB is overloaded and refused the request. The driver has already retried what is safe to retry, so wait before you send it again.
+
 Without a key, the API only answers to this machine and refuses to start on a public address. Set `HYBRIDRAG_API_KEY` for one key, or bind keys to tenants:
 
 ```

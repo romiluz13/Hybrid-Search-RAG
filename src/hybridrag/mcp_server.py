@@ -13,6 +13,7 @@ from mcp.types import ToolAnnotations
 from pymongo.errors import PyMongoError
 
 from .rag import HybridRAG
+from .store import OVERLOADED, overloaded
 from .types import Document, HybridRAGError, IngestResult, Memory, Mode, Neighbor
 
 INSTRUCTIONS = (
@@ -34,7 +35,8 @@ def _tool[**P, R](
             except (HybridRAGError, ValueError, OSError) as error:
                 raise ToolError(str(error)) from error
             except PyMongoError as error:
-                raise ToolError(f"the database failed ({type(error).__name__})") from error
+                said = f"the database failed ({type(error).__name__})"
+                raise ToolError(OVERLOADED if overloaded(error) else said) from error
 
         return server.tool(annotations=hints)(run)
 
