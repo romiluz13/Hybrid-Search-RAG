@@ -103,6 +103,6 @@ Health questions from NFCorpus are no longer in this table. NFCorpus grades its 
 - [Moving from 0.4.0](docs/migration.md): 1.0 is a rewrite, and you ingest again
 - [Contributing](CONTRIBUTING.md) and [changes](CHANGELOG.md)
 
-Automated embedding depends on your MongoDB deployment. With `EMBEDDING=client` you need only Search and Vector Search on MongoDB 8.0 or later. We test on 9.0.9 with Python 3.12 and 3.14. Not tested yet: the Claude API, native `$rerank` and other features that need an Atlas cluster, and scanned PDFs through Docling.
+Automated embedding depends on your MongoDB deployment. With `EMBEDDING=client` you need only Search, Vector Search and `$rankFusion`: MongoDB 8.0 or later on Atlas, or 8.2 or later if you run it yourself. We test on 9.0.9 with Python 3.12 and 3.14. Not tested yet: the Claude API, native `$rerank` and other features that need an Atlas cluster, and scanned PDFs through Docling.
 
 [Apache 2.0](LICENSE)
