@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The package, the license and the contact details name Rom Iluz, who wrote this project, and no longer MongoDB. Report a vulnerability privately through the repository's Security tab.
+- The package, the license and the contact details name Rom Iluz, who wrote this project, and no longer MongoDB. Report a vulnerability or a conduct problem privately through the repository's Security tab.
 
 ## [1.1.1] - 2026-12-27
 
