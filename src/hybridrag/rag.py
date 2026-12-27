@@ -19,7 +19,7 @@ from . import answer, filters, graph, parse, search
 from .config import Settings
 from .ingest import Ingestor, Item
 from .llm import LLM, connect
-from .store import TEXT_INDEX, Store, overloaded
+from .store import TEXT_INDEX, Store, overloaded, rate_limited, unit
 from .types import (
     Answer,
     ConfigError,
@@ -168,7 +168,7 @@ class HybridRAG:
             # first, so an index that is reported ready contains them. Each is embedded alone: a context
             # model reads the texts of one call as one document, and these belong to different users.
             async def embed(row: dict[str, Any]) -> None:
-                vector = (await embedder.embed_chunks([row["text"]]))[0]
+                vector = unit((await embedder.embed_chunks([row["text"]]))[0])
                 await self.store.memories.update_one(
                     {"_id": row["_id"]}, {"$set": {self.store.vector_path: vector}}
                 )
@@ -335,6 +335,9 @@ class HybridRAG:
             raise ValueError("the query is empty")
         if not 1 <= k <= 200:
             raise ValueError("k must be between 1 and 200")
+        weight = self.settings.vector_weight if vector_weight is None else vector_weight
+        if not 0 <= weight <= 1:
+            raise ValueError("vector_weight must be between 0 and 1")
         rerank = rerank or self.settings.rerank
         if rerank not in ("off", "api", "native"):
             raise ValueError("rerank must be off, api or native")
@@ -343,7 +346,6 @@ class HybridRAG:
         self._where(filter)  # a wrong filter fails before anything is asked
         base: Mode = "hybrid" if mode == "graph" else mode
         depth = min(max(candidates, k * 2), 1000)
-        weight = self.settings.vector_weight if vector_weight is None else vector_weight
         with tracer.start_as_current_span(
             "hybridrag.search", attributes={"hybridrag.mode": mode, "hybridrag.k": k}
         ) as span:
@@ -538,23 +540,28 @@ class HybridRAG:
             "text": text,
             "created_at": datetime.now(UTC),
         }
+        vector = None
         if self.embedder:
-            vector = (await self.embedder.embed_chunks([text]))[0]
+            vector = unit((await self.embedder.embed_chunks([text]))[0])
             row["vectors"] = {self.store.embedded_by: vector}
         await self.store.memories.insert_one({"_id": row["id"], **row})
         deadline = time.monotonic() + self.settings.ready_timeout
-        try:
-            while not await self._find_memories(text, {"id": row["id"]}, 1):
-                if time.monotonic() > deadline:
-                    raise NotReadyError("the memory was saved but is not searchable yet")
-                await asyncio.sleep(0.2)
-        except OperationFailure as error:
-            if not overloaded(error):
-                raise
-            # Saying only "overloaded, try again" here would store it twice.
-            raise NotReadyError(
-                "the memory was saved, but the database is too overloaded to confirm that it can be found"
-            ) from error
+        for pause in self.store.pauses():
+            left = deadline - time.monotonic()
+            await asyncio.sleep(max(0, min(pause, left)))
+            try:
+                if await self._find_memories(text, {"id": row["id"]}, 1, vector):
+                    break
+            except OperationFailure as error:
+                if overloaded(error):
+                    # Saying only "overloaded, try again" here would store it twice.
+                    raise NotReadyError(
+                        "the memory was saved, but the database is too overloaded to confirm that it can be found"
+                    ) from error
+                if not rate_limited(error):
+                    raise
+            if pause >= left:
+                raise NotReadyError("the memory was saved but is not searchable yet")
         return Memory.model_validate(row)
 
     async def recall(self, query: str, *, user: str = "default", k: int = 5) -> list[Memory]:
@@ -562,8 +569,11 @@ class HybridRAG:
         await self.store.require(self.store.memory_index)
         return await self._find_memories(query, self._owner(user=user), k)
 
-    async def _find_memories(self, query: str, where: dict[str, Any], k: int) -> list[Memory]:
-        vector = await self.embedder.embed_query(query) if self.embedder else None
+    async def _find_memories(
+        self, query: str, where: dict[str, Any], k: int, vector: list[float] | None = None
+    ) -> list[Memory]:
+        if self.embedder and vector is None:
+            vector = await self.embedder.embed_query(query)
         stage = {
             "index": self.store.memory_index,
             **self.store.vector_query(query, vector),

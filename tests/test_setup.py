@@ -170,6 +170,12 @@ def test_a_chunk_size_that_embedding_would_cut_is_refused():
         Settings(_env_file=None, chunk_chars=60_000)
 
 
+@pytest.mark.parametrize("weight", [-0.1, 1.1, 2, float("nan")])
+async def test_a_vector_weight_outside_its_range_is_refused(rag, weight):
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        await rag.search("x", vector_weight=weight)
+
+
 async def test_health_is_not_ready_before_setup():
     async with HybridRAG(settings(), embedder=WordEmbedder()) as rag:
         transport = httpx.ASGITransport(app=create_app(rag))

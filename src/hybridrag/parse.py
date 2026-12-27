@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
@@ -13,8 +14,11 @@ TEXT = {".md", ".markdown", ".mdx", ".txt", ".rst"}
 HTML = {".html", ".htm"}
 OFFICE = {".docx", ".pptx", ".xlsx"}
 SUPPORTED = TEXT | HTML | {".pdf"}
+# Raise this when the same text gives other chunks, so that sources ingested before are cut again.
+CHUNKER = 2
+MAX_HEADING = 200
 _HEADING = re.compile(r"(#{1,6})\s+(\S.*)")
-_FENCE = re.compile(r"^\s*(```|~~~)")
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 
 
 @dataclass
@@ -27,42 +31,76 @@ class _Html(HTMLParser):
     """Keeps readable text and turns headings into Markdown headings."""
 
     SKIP = frozenset({"script", "style", "template", "noscript", "svg"})
-    BLOCK = frozenset(
-        {"p", "div", "li", "tr", "br", "section", "article", "table", "ul", "ol", "pre"}
-    )
+    # What a browser shows on a line of its own, and what it shows apart on the same line.
+    BLOCK = frozenset({
+        "address", "article", "aside", "blockquote", "body", "br", "caption", "center", "dd",
+        "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure",
+        "footer", "form", "header", "hgroup", "hr", "legend", "li", "main", "menu", "nav", "ol",
+        "optgroup", "p", "pre", "search", "section", "summary", "table", "tbody", "tfoot",
+        "thead", "title", "tr", "ul",
+    })  # fmt: skip
+    APART = frozenset({"td", "th", "button", "option"})
 
     def __init__(self) -> None:
         super().__init__()
         self.out: list[str] = []
         self.skipping = 0
+        self.pre: int | None = None  # where in `out` the open <pre> starts
+
+    def _separate(self, tag: str) -> None:
+        if tag in self.APART:
+            self.out.append(" ")
+        elif tag not in self.BLOCK and not re.fullmatch(r"h[1-6]", tag):
+            return
+        elif self.pre is None:
+            self.out.append("\n\n")
+        elif tag == "br" or not "".join(self.out[-1:]).endswith("\n"):
+            self.out.append("\n")
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in self.SKIP:
             self.skipping += 1
-        elif re.fullmatch(r"h[1-6]", tag):
-            self.out.append("\n\n" + "#" * int(tag[1]) + " ")
-        elif tag in self.BLOCK:
-            self.out.append("\n\n")
+            return
+        self._separate(tag)
+        if self.pre is None and tag == "pre":
+            self.pre = len(self.out)
+        elif self.pre is None and re.fullmatch(r"h[1-6]", tag):
+            self.out.append("#" * int(tag[1]) + " ")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in self.SKIP:
             self.skipping = max(0, self.skipping - 1)
-        elif re.fullmatch(r"h[1-6]", tag) or tag in self.BLOCK:
-            self.out.append("\n\n")
+        elif tag == "pre" and self.pre is not None:
+            self._fence(self.pre)
+        elif tag != "br":
+            self._separate(tag)
 
     def handle_data(self, data: str) -> None:
         if not self.skipping:
-            self.out.append(re.sub(r"\s+", " ", data))
+            self.out.append(re.sub(r"\s+", " ", data) if self.pre is None else data)
+
+    def close(self) -> None:
+        super().close()
+        if self.pre is not None:
+            self._fence(self.pre)
+
+    def _fence(self, start: int) -> None:
+        """Make a code block of the preformatted text, so that "# a comment" in it is not a heading."""
+        text = "".join(self.out[start:]).strip("\n")
+        mark = "`" * max(3, 1 + max(map(len, re.findall("`+", text)), default=0))
+        self.out[start:] = [f"{mark}\n{text}\n{mark}\n\n"] if text.strip() else []
+        self.pre = None
 
 
 def read(path: Path) -> str:
     """Return a file's text as Markdown. Raises if the file cannot be read as its type."""
     suffix = path.suffix.lower()
     if suffix in TEXT:
-        return path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8-sig")
     if suffix in HTML:
         parser = _Html()
-        parser.feed(path.read_text(encoding="utf-8"))
+        parser.feed(path.read_text(encoding="utf-8-sig"))
+        parser.close()
         return "".join(parser.out)
     if suffix == ".pdf" or suffix in OFFICE:
         try:
@@ -85,8 +123,11 @@ def read(path: Path) -> str:
     raise ConfigError(f"{suffix or 'files without an extension'} is not supported")
 
 
-def _heading(line: str) -> tuple[int, str] | None:
-    """The level and text of a Markdown heading. Closing marks only count after a space, so "C#" stays."""
+def _heading(line: str) -> tuple[int, str, str] | None:
+    """The level and text of a Markdown heading, and what is too long for a heading path.
+
+    Closing marks only count after a space, so "C#" stays.
+    """
     match = _HEADING.match(line)
     if not match:
         return None
@@ -94,7 +135,25 @@ def _heading(line: str) -> tuple[int, str] | None:
     bare = text.rstrip("#")
     if bare and bare[-1].isspace():
         text = bare.rstrip()
-    return len(match[1]), text[:200]
+    if len(text) <= MAX_HEADING:
+        return len(match[1]), text, ""
+    end = text.rfind(" ", 0, MAX_HEADING + 1)
+    end = end if end > 0 else MAX_HEADING
+    return len(match[1]), text[:end].rstrip(), text[end:].strip()
+
+
+def _lines(markdown: str) -> Iterator[tuple[str, tuple[int, str, str] | None]]:
+    """Every line, with its heading if it is one. Lines inside a code block are not headings."""
+    fence = ""
+    for line in markdown.replace("\r\n", "\n").split("\n"):
+        mark = _FENCE.match(line)
+        if fence:
+            # It ends at the same mark, at least as long and alone on its line.
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark and not (mark[1][0] == "`" and "`" in mark[2]):
+            fence = mark[1]
+        yield line, None if fence else _heading(line)
 
 
 def _pieces(text: str, limit: int) -> list[str]:
@@ -121,22 +180,23 @@ def _pieces(text: str, limit: int) -> list[str]:
 
 def chunk(markdown: str, limit: int) -> list[Chunk]:
     """Split by heading, then by size. Each chunk starts with its heading path."""
-    sections: list[tuple[str | None, list[str]]] = [(None, [])]
+    sections: list[tuple[int, str | None, list[str]]] = [(0, None, [])]
     trail: list[tuple[int, str]] = []
-    fenced = False
-    for line in markdown.replace("\r\n", "\n").split("\n"):
-        if _FENCE.match(line):
-            fenced = not fenced
-        heading = None if fenced else _heading(line)
+    for line, heading in _lines(markdown):
         if heading:
-            trail = [(n, t) for n, t in trail if n < heading[0]] + [heading]
-            sections.append((" > ".join(t for _, t in trail), []))
+            level, text, rest = heading
+            trail = [(n, t) for n, t in trail if n < level] + [(level, text)]
+            sections.append((level, " > ".join(t for _, t in trail), [rest] if rest else []))
         else:
-            sections[-1][1].append(line)
+            sections[-1][2].append(line)
     chunks = []
-    for path, lines in sections:
+    levels = [level for level, _, _ in sections[1:]] + [0]
+    for (level, path, lines), following in zip(sections, levels, strict=True):
         body = "\n".join(lines).strip()
         if not body:
+            # The path of a deeper heading repeats this one. Without one, this is the only place it can be found.
+            if path and following <= level:
+                chunks.append(Chunk(text=path, heading=path))
             continue
         for piece in _pieces(body, limit):
             if piece:
@@ -146,7 +206,4 @@ def chunk(markdown: str, limit: int) -> list[Chunk]:
 
 
 def title_of(markdown: str) -> str | None:
-    for line in markdown.splitlines():
-        if heading := _heading(line):
-            return heading[1]
-    return None
+    return next((heading[1] for _, heading in _lines(markdown) if heading), None)

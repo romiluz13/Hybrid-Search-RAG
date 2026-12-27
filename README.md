@@ -28,6 +28,8 @@ hybridrag search "KX-4480"
    VPN errors > KX-4480 The account is locked after five failed sign-ins. Wait 30 minutes.
 ```
 
+A new Voyage key without a payment method allows [3 requests a minute](https://www.mongodb.com/docs/voyageai/api-reference/overview). These commands use exactly 3: one embeds the file, one checks that it can be found, one searches. If the next search says "rate limit exceeded", wait a minute. For a folder of documents, add a payment method first.
+
 Add a model to get answers. Use Claude with `ANTHROPIC_API_KEY`, or any OpenAI-compatible endpoint, including a local one:
 
 ```bash
@@ -68,7 +70,7 @@ Name the fields you filter on once: put `FILTER_FIELDS=team,tenant` in `.env` an
 claude mcp add hybridrag -- hybridrag mcp
 ```
 
-Settings come from the environment or from `.env` in the folder where the agent starts.
+Settings come from the environment or from `.env` in the folder where the agent starts. A base URL in that file, such as `VOYAGE_BASE_URL`, is used only [together with its key](docs/guide.md#settings). Start the agent only in folders you trust: their `.env` can still choose the database.
 
 Any MCP client can search the knowledge base, read around a passage, follow relations and recall memories. It can only read, unless you start it with `--allow-writes ./knowledge`.
 
@@ -101,6 +103,6 @@ Health questions from NFCorpus are no longer in this table. NFCorpus grades its 
 - [Moving from 0.4.0](docs/migration.md): 1.0 is a rewrite, and you ingest again
 - [Contributing](CONTRIBUTING.md) and [changes](CHANGELOG.md)
 
-Automated embedding depends on your MongoDB deployment. With `EMBEDDING=client` you need only Search and Vector Search on MongoDB 8.0 or later. We test on 9.0.9 with Python 3.12 and 3.14. Not tested yet: the Claude API, native `$rerank` and other features that need an Atlas cluster, and scanned PDFs through Docling.
+Automated embedding depends on your MongoDB deployment. With `EMBEDDING=client` you need only Search, Vector Search and `$rankFusion`: MongoDB 8.0 or later on Atlas, or 8.2 or later if you run it yourself. We test on 9.0.9 with Python 3.12 and 3.14. Not tested yet: the Claude API, native `$rerank` and other features that need an Atlas cluster, and scanned PDFs through Docling.
 
 [Apache 2.0](LICENSE)

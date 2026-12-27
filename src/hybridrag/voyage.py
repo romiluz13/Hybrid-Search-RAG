@@ -19,7 +19,8 @@ _CONTEXT_CHARS, _BATCH_CHARS = 30_000, 120_000
 class Embedder(Protocol):
     """Anything that turns text into vectors. Pass your own to `HybridRAG(embedder=...)`.
 
-    Give it a `name` and change that name whenever its vectors change.
+    Give it a `name` and change that name whenever its vectors change. They can have any length: the
+    library scales them to length 1, so only their direction counts.
     """
 
     name: str

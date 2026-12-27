@@ -38,6 +38,8 @@ await rag.delete("api/keys.md")    # or delete(id=...) when tenants share a name
 await rag.read(hit.chunk_id)       # a passage with its neighbours
 ```
 
+With automated embeddings, each check for new content is an embedding request, so the library asks the text index first and the vector index rarely: after 3 seconds, then after 6, 18 and every 30. If the Voyage rate limit is reached meanwhile, it keeps waiting until `READY_TIMEOUT`. A search does not wait: it fails with "rate limit exceeded". A key without a payment method allows [3 requests a minute](https://www.mongodb.com/docs/voyageai/api-reference/overview).
+
 One document can have at most 10,000 chunks. A changed file or changed metadata makes a new version with its own chunks, which are embedded again. Relations of text that did not change are kept.
 
 Built in: Markdown, text, HTML, and PDFs with a text layer. Install `mongodb-hybridrag[docling]` for scans, Word, PowerPoint and Excel.
@@ -201,7 +203,14 @@ Read from the environment or `.env`. Run `hybridrag setup` after changing one ma
 | `MESSAGE_TTL_DAYS` * | | Delete conversation messages after this many days |
 | `HYBRIDRAG_API_KEY`, `HYBRIDRAG_API_KEYS` | | See [REST API](#rest-api) |
 
-If you switch to `client` embeddings or change their model, run `hybridrag setup` and ingest your documents again. Until then they are listed as `outdated`, and vectors of two models are never compared. The Voyage models are used with 1,024 dimensions. For anything else, pass your own `Embedder`.
+The `.env` that is read is the one in the current folder. It can choose the database and the workspace, so start HybridRAG only in folders you trust. Two things in it are limited, to keep your keys away from addresses you did not choose:
+
+- `VOYAGE_BASE_URL`, `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` are used only together with their key in the same file. Put both in `.env`, or both in the environment. The address of a local model without a key works too, except for Claude. Next to a base URL, write the other settings out instead of using `${NAME}`.
+- `MONGODB_URI` needs no key next to it. It can be written out, or be one reference to a variable that holds the whole address, such as `${ATLAS_URI}`. A variable inside a longer address is refused.
+
+Otherwise you get an error that says what to change. A file you name in code, `Settings(_env_file=...)`, has none of these limits.
+
+If you switch to `client` embeddings or change their model, run `hybridrag setup` and ingest your documents again. Until then they are listed as `outdated`, and vectors of two models are never compared. The Voyage models are used with 1,024 dimensions. For anything else, pass your own `Embedder`: `HybridRAG(embedder=...)`. Its vectors can have any length. The library scales them to length 1, so only their direction counts.
 
 ## Run it in production
 

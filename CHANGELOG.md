@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-27
+
+### Changed
+
+- Base URLs in the `.env` of the current folder are used only together with the key in the same file, and the settings next to them must be written out, without `${NAME}`. With a key from the environment or from code, you get an error that says what to move. See Upgrading.
+- `MONGODB_URI` in that file works as before, with a key from anywhere. Only a variable inside a longer address is refused. One reference to the whole address, such as `${ATLAS_URI}`, is fine.
+- With automated embeddings, `ingest` and `remember` check for new content after 3 seconds instead of at once, and then rarely, because each check is an embedding request.
+- A document that contains only headings is ingested. Before, it failed with "no text found".
+
+### Fixed
+
+- A heading with no text under it was in no chunk, and a heading was cut after 200 characters. That text could not be found, and nothing said so.
+- Neighbouring cells of an HTML table, and some other HTML elements, were joined into one word, so an exact search for a code in a table missed it.
+- With a Voyage key that allows 3 requests a minute, waiting for the first ingest used them up and the ingest failed. Reaching the limit while waiting now means "not ready yet". With `EMBEDDING=client`, `remember` no longer embeds the text again at each check.
+- A custom `Embedder` whose vectors do not have length 1 got wrong ranks. The library scales them now.
+- HTML: `<pre>` keeps its lines, and the last words of a file that ends without a closing tag are kept.
+- Markdown: a code block ends only at its own fence, and a line that starts with inline code opens none. A byte order mark no longer hides the first heading.
+- `search(vector_weight=...)` outside 0 to 1 is refused with a reason.
+- The README said that MongoDB 8.0 is enough everywhere. If you run MongoDB yourself, you need 8.2 or later.
+
+### Upgrading
+
+- Ingest your sources again to get the text that was missing. Files whose chunks did not change are not embedded again and say `unchanged`. The others are embedded once more, which costs what their first ingest did.
+- If an error names a base URL and a key, put both in `.env` or both in the environment. If it says that `MONGODB_URI` has a variable mixed in, write the address out, or keep all of it in one variable.
+- Only if your own `Embedder` returns vectors that do not have length 1: ingest again, which embeds those documents once more. For memories, run `db.memories.updateMany({}, {$unset: {vectors: ""}})` in `mongosh`, in your HybridRAG database, then `await rag.ensure_indexes()`. Until that finishes, `recall` can miss memories.
+
 ## [1.1.0] - 2026-12-27
 
 ### Added
@@ -16,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The agent stops with the error when MongoDB refuses a search because it is overloaded. Before, the model got the error as text and could answer without the search.
-- The REST API answers a request that fails on overload with 503 and `Retry-After: 10`. The command line and the MCP server say that the database is overloaded. An ingest says it in the result of each file it could not store.
+- The REST API answers a request that fails on overload with 503 and `Retry-After: 10`, except `/api/ask`: its stream has started by then, so it sends an `error` event. The command line and the MCP server say that the database is overloaded. An ingest says it in the result of each file it could not store. *(Corrected in 1.1.1: the exception was missing.)*
 
 ### Fixed
 
@@ -202,6 +228,7 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| 1.1.1 | 2026-12-27 | No text lost while parsing, first ingest within a free key's limit, base URLs in `.env` need their key |
 | 1.1.0 | 2026-12-27 | Honest errors on overload, memories embedded one by one, graded nDCG |
 | 1.0.0 | 2026-12-25 | Rewrite on MongoDB 9: automated embeddings, versioned ingest, tenants, agent, memory, MCP |
 | 0.4.0 | 2026-08-19 | Latest-first fusion, native reranking, typed filters, index lifecycle, Automated Embedding |
@@ -211,7 +238,8 @@ A rewrite on MongoDB 9. Read the [migration guide](docs/migration.md) before you
 
 ---
 
-[Unreleased]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.4.0...v1.0.0
 [0.4.0]: https://github.com/romiluz13/Hybrid-Search-RAG/compare/v0.3.0...v0.4.0
