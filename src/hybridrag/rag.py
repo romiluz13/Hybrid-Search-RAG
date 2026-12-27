@@ -19,7 +19,7 @@ from . import answer, filters, graph, parse, search
 from .config import Settings
 from .ingest import Ingestor, Item
 from .llm import LLM, connect
-from .store import TEXT_INDEX, Store, overloaded, rate_limited
+from .store import TEXT_INDEX, Store, overloaded, rate_limited, unit
 from .types import (
     Answer,
     ConfigError,
@@ -168,7 +168,7 @@ class HybridRAG:
             # first, so an index that is reported ready contains them. Each is embedded alone: a context
             # model reads the texts of one call as one document, and these belong to different users.
             async def embed(row: dict[str, Any]) -> None:
-                vector = (await embedder.embed_chunks([row["text"]]))[0]
+                vector = unit((await embedder.embed_chunks([row["text"]]))[0])
                 await self.store.memories.update_one(
                     {"_id": row["_id"]}, {"$set": {self.store.vector_path: vector}}
                 )
@@ -542,7 +542,7 @@ class HybridRAG:
         }
         vector = None
         if self.embedder:
-            vector = (await self.embedder.embed_chunks([text]))[0]
+            vector = unit((await self.embedder.embed_chunks([text]))[0])
             row["vectors"] = {self.store.embedded_by: vector}
         await self.store.memories.insert_one({"_id": row["id"], **row})
         deadline = time.monotonic() + self.settings.ready_timeout

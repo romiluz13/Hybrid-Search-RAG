@@ -203,7 +203,7 @@ Read from the environment or `.env`. Run `hybridrag setup` after changing one ma
 | `MESSAGE_TTL_DAYS` * | | Delete conversation messages after this many days |
 | `HYBRIDRAG_API_KEY`, `HYBRIDRAG_API_KEYS` | | See [REST API](#rest-api) |
 
-If you switch to `client` embeddings or change their model, run `hybridrag setup` and ingest your documents again. Until then they are listed as `outdated`, and vectors of two models are never compared. The Voyage models are used with 1,024 dimensions. For anything else, pass your own `Embedder`.
+If you switch to `client` embeddings or change their model, run `hybridrag setup` and ingest your documents again. Until then they are listed as `outdated`, and vectors of two models are never compared. The Voyage models are used with 1,024 dimensions. For anything else, pass your own `Embedder`: `HybridRAG(embedder=...)`. Its vectors can have any length. The library scales them to length 1, so only their direction counts.
 
 ## Run it in production
 

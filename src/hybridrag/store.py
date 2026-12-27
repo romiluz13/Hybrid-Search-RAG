@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import math
 import re
 import time
 from collections.abc import Iterator
@@ -52,6 +53,15 @@ def rate_limited(error: OperationFailure) -> bool:
     return "rate limit exceeded" in str(error).lower() and not overloaded(error)
 
 
+def unit(vector: list[float]) -> list[float]:
+    """The vector at length 1, which `dotProduct` needs at index time and at query time.
+
+    A vector of zeros has no direction and stays as it is: it is as close to one text as to any other.
+    """
+    length = math.hypot(*vector)
+    return [x / length for x in vector] if length else vector
+
+
 class Store:
     def __init__(self, settings: Settings, model: str | None = None, dimensions: int = 0):
         """`model` names the client-side embedder. Without one, MongoDB creates the embeddings."""
@@ -83,7 +93,8 @@ class Store:
         """The part of $vectorSearch that differs between automated and client embeddings."""
         if self.auto:
             return {"path": "text", "query": {"text": text}}
-        return {"path": self.vector_path, "queryVector": vector}
+        scaled = None if vector is None else unit(vector)
+        return {"path": self.vector_path, "queryVector": scaled}
 
     def pauses(self) -> Iterator[float]:
         """How long to wait before each question to a vector index, without end."""

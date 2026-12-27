@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import math
 import time
 import uuid
 from collections import Counter
@@ -32,7 +33,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, OperationFailure, PyMongoError
 
 from .parse import CHUNKER, Chunk, chunk, title_of
-from .store import OVERLOADED, TEXT_INDEX, Store, overloaded, rate_limited
+from .store import OVERLOADED, TEXT_INDEX, Store, overloaded, rate_limited, unit
 from .types import IngestResult
 from .voyage import Embedder
 
@@ -274,7 +275,7 @@ class Ingestor:
         texts = [c.text for c in chunks]
         vectors: list[Any] = [None] * len(chunks)
         if self.embedder:
-            vectors = await self.embedder.embed_chunks(texts)
+            vectors = [unit(v) for v in await self.embedder.embed_chunks(texts)]
         relations = await self._relations(doc, texts, extract) if extract else {}
         shared = {
             "workspace": self.workspace,
@@ -331,11 +332,16 @@ class Ingestor:
             return False
         if version["graph"] and not doc.get("graph"):
             return False
-        shown = {"ingest_id": doc["current_ingest_id"]}
-        stored = self.store.chunks.find(shown, {"heading": 1, "text": 1}).sort("position", 1)
-        if [Chunk(c["text"], c["heading"]) async for c in stored] != chunks:
+        s, shown = self.store, {"ingest_id": doc["current_ingest_id"]}
+        fields = {"heading": 1, "text": 1, s.vector_path: 1}
+        stored = [c async for c in s.chunks.find(shown, fields).sort("position", 1)]
+        if [Chunk(c["text"], c["heading"]) for c in stored] != chunks:
             return False
-        kept = await self.store.documents.update_one(
+        # Before 1.1.1, vectors were stored at the length that the embedder gave them.
+        vectors = [c["vectors"][s.embedded_by] for c in stored] if self.embedder else []
+        if any(not math.isclose(math.hypot(*v), 1, abs_tol=1e-3) for v in vectors):
+            return False
+        kept = await s.documents.update_one(
             {"_id": doc["_id"], "current_ingest_id": doc["current_ingest_id"], "open": None},
             {"$set": {"fingerprint": version["fingerprint"]}},
         )
