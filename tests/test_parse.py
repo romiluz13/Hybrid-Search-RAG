@@ -69,3 +69,7 @@ def test_neighbouring_html_elements_are_not_joined_into_one_word(tmp_path):
         found = read_html(tmp_path, f"one<{tag}>two</{tag}>three")
         assert found.split() == ["one", "two", "three"], tag
     assert read_html(tmp_path, "<p>un<b>break</b>able</p>").split() == ["unbreakable"]
+
+
+def test_html_that_ends_in_the_middle_of_something_keeps_its_last_words(tmp_path):
+    assert read_html(tmp_path, "<p>Yearly report: Profit R&D").split()[-2:] == ["Profit", "R&D"]

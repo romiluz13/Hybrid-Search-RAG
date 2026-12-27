@@ -76,6 +76,7 @@ def read(path: Path) -> str:
     if suffix in HTML:
         parser = _Html()
         parser.feed(path.read_text(encoding="utf-8"))
+        parser.close()
         return "".join(parser.out)
     if suffix == ".pdf" or suffix in OFFICE:
         try:
