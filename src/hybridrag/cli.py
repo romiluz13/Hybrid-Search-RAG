@@ -16,11 +16,12 @@ from typing import Annotated, Any, cast
 
 import typer
 from pydantic import ValidationError
-from pymongo.errors import PyMongoError
+from pymongo.errors import OperationFailure, PyMongoError
 
 from . import evaluate, types
 from .config import LOCAL_URI, Settings
 from .rag import HybridRAG
+from .store import OVERLOADED, overloaded
 from .types import Answer, ConfigError, HybridRAGError
 
 IMAGE = "mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6"
@@ -60,9 +61,13 @@ def _explained() -> Generator[None]:
         )
         raise _fail(f"Check your settings. {fields}") from None
     except PyMongoError as error:
-        raise _fail(
-            f"MongoDB: {str(error)[:300]}\nIs it running? `hybridrag up` starts a local one."
-        ) from None
+        if overloaded(error):
+            raise _fail(f"MongoDB: {OVERLOADED}.") from None
+        # An OperationFailure is an answer from the server, so starting one would not help.
+        hint = "\nIs it running? `hybridrag up` starts a local one."
+        if isinstance(error, OperationFailure):
+            hint = ""
+        raise _fail(f"MongoDB: {str(error)[:300]}{hint}") from None
     except (HybridRAGError, ValueError, OSError) as error:
         raise _fail(str(error)) from None
     except Exception as error:

@@ -138,6 +138,8 @@ A memory can be recalled as soon as `remember` returns. `forget(memory.id, user=
 
 Uploads are limited to 100 MB per call, other requests to 1 MB. A search returns at most 50 hits.
 
+A 503 with `Retry-After` means MongoDB is overloaded and refused the request. The driver has already retried what is safe to retry, so wait before you send it again. An upload says so in the `error` of each file it could not store. If the overload cuts an upload short, sending the same file again can answer `busy` for up to a minute.
+
 Without a key, the API only answers to this machine and refuses to start on a public address. Set `HYBRIDRAG_API_KEY` for one key, or bind keys to tenants:
 
 ```
@@ -167,6 +169,8 @@ Write one question per line with the sources that answer it, then compare modes:
 ```bash
 hybridrag eval questions.jsonl
 ```
+
+If one source answers better than another, give each a grade instead: `"relevant": {"annual-leave.md": 2, "faq.md": 1}`. nDCG then counts the grades, as BEIR does, and grade 0 means not relevant.
 
 Thirty real questions tell you more than any public benchmark.
 

@@ -1,5 +1,6 @@
 import json
 
+from conftest import failing
 from mcp import Client
 
 from hybridrag.mcp_server import create_server
@@ -52,3 +53,10 @@ async def test_writes_are_opt_in_and_stay_inside_one_folder(rag, tmp_path):
         assert not (await client.call_tool("delete_document", {"source": "ok.md"})).is_error
         await rag.delete("sub/x.md")
     assert await rag.documents() == []
+
+
+async def test_an_agent_is_told_that_the_database_is_overloaded(rag, monkeypatch):
+    monkeypatch.setattr(rag.store.chunks, "aggregate", failing(449, "SystemOverloadedError"))
+    async with Client(create_server(rag)) as client:
+        refused = await client.call_tool("search", {"query": "x"})
+    assert refused.is_error and "overloaded" in refused.content[0].text

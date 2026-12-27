@@ -31,7 +31,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from .parse import chunk, title_of
-from .store import TEXT_INDEX, Store
+from .store import OVERLOADED, TEXT_INDEX, Store, overloaded
 from .types import IngestResult
 from .voyage import Embedder
 
@@ -111,9 +111,8 @@ class Ingestor:
                 except _Lost as error:
                     failed = IngestResult(source=item.source, status="busy", error=str(error))
                 except Exception as error:
-                    failed = IngestResult(
-                        source=item.source, status="failed", error=str(error)[:500]
-                    )
+                    said = OVERLOADED if overloaded(error) else str(error)[:500]
+                    failed = IngestResult(source=item.source, status="failed", error=said)
                 with contextlib.suppress(Exception):  # if this fails too, repair() does it later
                     await self._discard(run, self._document_id(item), stamp)
                 return failed

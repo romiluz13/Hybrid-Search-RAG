@@ -3,7 +3,9 @@ import uuid
 
 import httpx
 import pytest
-from conftest import URI, WordEmbedder
+from conftest import URI, WordEmbedder, failing
+from pymongo.errors import AutoReconnect, OperationFailure
+from scripted import ScriptedLLM
 
 from hybridrag import ConfigError, HybridRAG, NotReadyError, Settings
 from hybridrag.api import create_app
@@ -175,3 +177,89 @@ async def test_health_is_not_ready_before_setup():
             reply = await http.get("/api/health")
     assert reply.status_code == 503 and reply.json()["ready"] is False
     assert reply.json()["indexes"]["chunks_text"]["status"] == "MISSING"
+
+
+# What MongoDB 9 answers when it sheds load (RateLimitExceeded), and when a user may not ask.
+SHED = (449, "SystemOverloadedError", "RetryableError")
+NOT_AUTHORISED = (13,)
+
+
+@pytest.mark.parametrize("error", [SHED, NOT_AUTHORISED], ids=["overloaded", "not allowed"])
+async def test_a_database_error_is_not_reported_as_a_server_without_search(error, monkeypatch):
+    async with HybridRAG(settings(), embedder=WordEmbedder()) as rag:
+        monkeypatch.setattr(rag.store.chunks, "list_search_indexes", failing(*error))
+        with pytest.raises(OperationFailure) as raised:
+            await rag.search("x")
+        assert raised.value.code == error[0]
+
+
+# 31082 SearchNotEnabled: a 9.0.9 server without mongot. 115: a 7.0 server outside Atlas (SERVER-78831).
+# 40324: too old to know the stage.
+@pytest.mark.parametrize("code", [31082, 115, 40324])
+async def test_a_server_without_search_still_says_what_to_run(code, monkeypatch):
+    async with HybridRAG(settings(), embedder=WordEmbedder()) as rag:
+        monkeypatch.setattr(rag.store.chunks, "list_search_indexes", failing(code))
+        with pytest.raises(ConfigError, match="hybridrag up"):
+            await rag.search("x")
+
+
+def http_client(rag):
+    # A server logs what is raised after a stream has started; the client still gets the events.
+    transport = httpx.ASGITransport(app=create_app(rag), raise_app_exceptions=False)
+    return httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1")
+
+
+@pytest.mark.parametrize(
+    "error, retry_after", [(SHED, "10"), (NOT_AUTHORISED, None)], ids=["overloaded", "other"]
+)
+async def test_the_api_says_when_the_database_is_overloaded(rag, monkeypatch, error, retry_after):
+    for name in ("aggregate", "list_search_indexes"):
+        monkeypatch.setattr(rag.store.chunks, name, failing(*error))
+    said = "overloaded" if retry_after else "the database failed (OperationFailure)"
+    async with http_client(rag) as http:
+        for reply in (
+            await http.post("/api/search", json={"query": "x"}),
+            await http.get("/api/health"),
+        ):
+            assert reply.status_code == 503 and said in reply.json()["error"]
+            assert reply.headers.get("retry-after") == retry_after
+        # An answer is streamed, so its status is already sent and the event has to say it.
+        asked = await http.post("/api/ask", json={"question": "x?"})
+    assert asked.text.startswith("event: error")
+    assert ("overloaded" in asked.text) == bool(retry_after)
+
+
+async def test_an_agent_does_not_answer_around_an_overloaded_database(rag, monkeypatch):
+    monkeypatch.setattr(rag.store.chunks, "aggregate", failing(*SHED))
+    llm = ScriptedLLM([("search", {"query": "pump"})], "I found nothing about it.")
+    with pytest.raises(OperationFailure):
+        await rag.with_llm(llm).agent("What about the pump?")
+
+
+async def test_a_lost_connection_is_not_called_an_overload(rag, monkeypatch):
+    # PyMongo puts the overload label on a refused or reset new connection too, which is also what a
+    # stopped server looks like. Only an answer from the server proves that it shed the request.
+    async def unreachable(*_, **__):
+        labels = ["SystemOverloadedError", "RetryableError"]
+        raise AutoReconnect("connection refused", {"errorLabels": labels})
+
+    monkeypatch.setattr(rag.store.chunks, "aggregate", unreachable)
+    async with http_client(rag) as http:
+        reply = await http.post("/api/search", json={"query": "x"})
+    assert reply.json()["error"] == "the database failed (AutoReconnect)"
+    assert "retry-after" not in reply.headers
+
+
+async def test_a_file_refused_by_an_overloaded_database_says_so(rag, monkeypatch):
+    monkeypatch.setattr(rag.store.chunks, "insert_many", failing(*SHED))
+    result = await rag.ingest_text("Orion depends on Lyra.", source="o")
+    assert result.status == "failed"
+    assert result.error.startswith("the database is overloaded")
+
+
+async def test_a_saved_memory_is_not_reported_as_refused(rag, monkeypatch):
+    # The write is done when the check for searchability is shed: "try again" would store it twice.
+    monkeypatch.setattr(rag.store.memories, "aggregate", failing(*SHED))
+    with pytest.raises(NotReadyError, match="was saved"):
+        await rag.remember("Prefers metric units", user="dana")
+    assert await rag.store.memories.count_documents({"workspace": rag.workspace}) == 1
