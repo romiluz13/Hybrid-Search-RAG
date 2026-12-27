@@ -335,6 +335,9 @@ class HybridRAG:
             raise ValueError("the query is empty")
         if not 1 <= k <= 200:
             raise ValueError("k must be between 1 and 200")
+        weight = self.settings.vector_weight if vector_weight is None else vector_weight
+        if not 0 <= weight <= 1:
+            raise ValueError("vector_weight must be between 0 and 1")
         rerank = rerank or self.settings.rerank
         if rerank not in ("off", "api", "native"):
             raise ValueError("rerank must be off, api or native")
@@ -343,7 +346,6 @@ class HybridRAG:
         self._where(filter)  # a wrong filter fails before anything is asked
         base: Mode = "hybrid" if mode == "graph" else mode
         depth = min(max(candidates, k * 2), 1000)
-        weight = self.settings.vector_weight if vector_weight is None else vector_weight
         with tracer.start_as_current_span(
             "hybridrag.search", attributes={"hybridrag.mode": mode, "hybridrag.k": k}
         ) as span:
