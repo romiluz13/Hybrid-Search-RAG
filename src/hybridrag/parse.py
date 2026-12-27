@@ -45,28 +45,51 @@ class _Html(HTMLParser):
         super().__init__()
         self.out: list[str] = []
         self.skipping = 0
+        self.pre: int | None = None  # where in `out` the open <pre> starts
+
+    def _separate(self, tag: str) -> None:
+        if tag in self.APART:
+            self.out.append(" ")
+        elif tag not in self.BLOCK and not re.fullmatch(r"h[1-6]", tag):
+            return
+        elif self.pre is None:
+            self.out.append("\n\n")
+        elif tag == "br" or not "".join(self.out[-1:]).endswith("\n"):
+            self.out.append("\n")
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in self.SKIP:
             self.skipping += 1
-        elif re.fullmatch(r"h[1-6]", tag):
-            self.out.append("\n\n" + "#" * int(tag[1]) + " ")
-        elif tag in self.BLOCK:
-            self.out.append("\n\n")
-        elif tag in self.APART:
-            self.out.append(" ")
+            return
+        self._separate(tag)
+        if self.pre is None and tag == "pre":
+            self.pre = len(self.out)
+        elif self.pre is None and re.fullmatch(r"h[1-6]", tag):
+            self.out.append("#" * int(tag[1]) + " ")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in self.SKIP:
             self.skipping = max(0, self.skipping - 1)
-        elif re.fullmatch(r"h[1-6]", tag) or tag in self.BLOCK:
-            self.out.append("\n\n")
-        elif tag in self.APART:
-            self.out.append(" ")
+        elif tag == "pre" and self.pre is not None:
+            self._fence(self.pre)
+        elif tag != "br":
+            self._separate(tag)
 
     def handle_data(self, data: str) -> None:
         if not self.skipping:
-            self.out.append(re.sub(r"\s+", " ", data))
+            self.out.append(re.sub(r"\s+", " ", data) if self.pre is None else data)
+
+    def close(self) -> None:
+        super().close()
+        if self.pre is not None:
+            self._fence(self.pre)
+
+    def _fence(self, start: int) -> None:
+        """Make a code block of the preformatted text, so that "# a comment" in it is not a heading."""
+        text = "".join(self.out[start:]).strip("\n")
+        mark = "`" * max(3, 1 + max(map(len, re.findall("`+", text)), default=0))
+        self.out[start:] = [f"{mark}\n{text}\n{mark}\n\n"] if text.strip() else []
+        self.pre = None
 
 
 def read(path: Path) -> str:

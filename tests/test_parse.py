@@ -102,3 +102,12 @@ def test_a_code_block_ends_only_at_its_own_fence(code):
 def test_a_line_that_starts_with_inline_code_opens_no_code_block():
     chunks = chunk("```uv sync``` installs it.\n\n# Next\n\nBody.", 2000)
     assert [c.heading for c in chunks] == [None, "Next"]
+
+
+def test_preformatted_html_keeps_its_lines(tmp_path):
+    page = "<h2>Config</h2><pre class='yaml'><code>\n# ports\na:\n  <b>b</b>: 1<br>c: &lt;2&gt;\n```\n</code></pre><p>After."
+    (found,) = chunk(read_html(tmp_path, page), 2000)
+    assert "# ports\na:\n  b: 1\nc: <2>\n```\n" in found.text
+    assert found.heading == "Config" and found.text.endswith("After.")
+    assert "last" in read_html(tmp_path, "<pre>\n# one\nlast")
+    assert read_html(tmp_path, "<pre> </pre>").strip() == ""
