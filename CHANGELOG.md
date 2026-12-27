@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The benchmark reused one database per dataset, so documents you had removed stayed searchable. Each run now ingests into its own database and drops it, so it embeds the corpus again.
 - An overloaded MongoDB, or a role that may not list search indexes, was reported as "this MongoDB has no Search". You now get the real error.
 - The command line no longer asks whether MongoDB is running when the server itself answered with an error.
+- `hybridrag eval` refuses a line whose `relevant` is a single string instead of a list. Before, it was scored letter by letter.
 - With `EMBEDDING=client`, switching to client embeddings or changing their model made `hybridrag setup` send memories of different users and workspaces to the context model as one document, so each vector was shaped by the others. No text was shown to anyone. Each memory is now embedded alone, with one model call each.
 
 ### Upgrading

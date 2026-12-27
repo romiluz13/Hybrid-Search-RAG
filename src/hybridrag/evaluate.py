@@ -37,7 +37,7 @@ def load(path: str | Path) -> list[dict[str, Any]]:
 
 def _names_an_answer(relevant: Any) -> bool:
     if not isinstance(relevant, dict):
-        return bool(relevant)
+        return isinstance(relevant, list) and bool(relevant)
     grades = relevant.values()
     return all(isinstance(g, int) for g in grades) and any(g > 0 for g in grades)
 

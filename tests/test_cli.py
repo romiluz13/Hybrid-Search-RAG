@@ -81,7 +81,9 @@ async def test_a_refusal_is_not_blamed_on_a_stopped_server(env, monkeypatch, cod
     assert "Is it running" not in failed.output
 
 
-@pytest.mark.parametrize("relevant", ['{"a.md": "2"}', '{"a.md": null}', '{"a.md": 0}', "{}", "[]"])
+@pytest.mark.parametrize(
+    "relevant", ['{"a.md": "2"}', '{"a.md": null}', '{"a.md": 0}', "{}", "[]", '"a.md"', "5"]
+)
 def test_a_question_that_no_source_can_answer_is_refused(relevant, tmp_path):
     questions = tmp_path / "questions.jsonl"
     questions.write_text(f'{{"query": "q", "relevant": {relevant}}}\n')
