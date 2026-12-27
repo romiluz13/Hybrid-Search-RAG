@@ -7,6 +7,7 @@ import re
 import uuid
 
 import pytest
+from pymongo.errors import OperationFailure
 
 from hybridrag import HybridRAG, Settings
 
@@ -33,6 +34,15 @@ class WordEmbedder:
 
     async def embed_query(self, text: str) -> list[float]:
         return (await self._embed([text]))[0]
+
+
+def failing(code, *labels):
+    """A database call that MongoDB answers with this error."""
+
+    async def fail(*_, **__):
+        raise OperationFailure("injected", code, {"errorLabels": list(labels)})
+
+    return fail
 
 
 @pytest.fixture(scope="session")

@@ -19,7 +19,7 @@ from . import answer, filters, graph, parse, search
 from .config import Settings
 from .ingest import Ingestor, Item
 from .llm import LLM, connect
-from .store import TEXT_INDEX, Store
+from .store import TEXT_INDEX, Store, overloaded
 from .types import (
     Answer,
     ConfigError,
@@ -543,10 +543,18 @@ class HybridRAG:
             row["vectors"] = {self.store.embedded_by: vector}
         await self.store.memories.insert_one({"_id": row["id"], **row})
         deadline = time.monotonic() + self.settings.ready_timeout
-        while not await self._find_memories(text, {"id": row["id"]}, 1):
-            if time.monotonic() > deadline:
-                raise NotReadyError("the memory was saved but is not searchable yet")
-            await asyncio.sleep(0.2)
+        try:
+            while not await self._find_memories(text, {"id": row["id"]}, 1):
+                if time.monotonic() > deadline:
+                    raise NotReadyError("the memory was saved but is not searchable yet")
+                await asyncio.sleep(0.2)
+        except OperationFailure as error:
+            if not overloaded(error):
+                raise
+            # Saying only "overloaded, try again" here would store it twice.
+            raise NotReadyError(
+                "the memory was saved, but the database is too overloaded to confirm that it can be found"
+            ) from error
         return Memory.model_validate(row)
 
     async def recall(self, query: str, *, user: str = "default", k: int = 5) -> list[Memory]:

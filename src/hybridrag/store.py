@@ -18,7 +18,7 @@ import time
 from typing import Any
 
 from pymongo import ASCENDING, AsyncMongoClient
-from pymongo.errors import CollectionInvalid, OperationFailure, PyMongoError
+from pymongo.errors import CollectionInvalid, OperationFailure
 from pymongo.operations import SearchIndexModel
 
 from .config import Settings
@@ -33,8 +33,12 @@ OVERLOADED = "the database is overloaded and refused the request; try again in a
 
 
 def overloaded(error: Exception) -> bool:
-    """Whether MongoDB shed the request. The driver has already retried what is safe to retry."""
-    return isinstance(error, PyMongoError) and error.has_error_label("SystemOverloadedError")
+    """Whether MongoDB shed the request. The driver has already retried what is safe to retry.
+
+    Only an answer from the server counts. PyMongo also puts the label on a refused or reset new
+    connection, which is what a stopped server looks like.
+    """
+    return isinstance(error, OperationFailure) and error.has_error_label("SystemOverloadedError")
 
 
 class Store:

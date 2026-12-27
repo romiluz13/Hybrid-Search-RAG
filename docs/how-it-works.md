@@ -54,4 +54,6 @@ A relation belongs to one chunk and carries its metadata, and `$graphLookup` get
 - **Reranking is off by default.** In our tests `rerank-3` helped on one public dataset and hurt on another.
 - **`$scoreFusion` weights are written as an expression.** On MongoDB 9.0.9, `combination.weights` had no effect in our tests with `minMaxScaler`.
 
+The NFCorpus runs among these measurements counted both of its relevance grades as 1. They have not been repeated.
+
 The decisions are in [docs/adr](adr/README.md).

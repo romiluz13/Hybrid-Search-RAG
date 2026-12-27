@@ -25,9 +25,21 @@ def load(path: str | Path) -> list[dict[str, Any]]:
         for line in Path(path).read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    if not rows or not all(row.get("query") and row.get("relevant") for row in rows):
-        raise ValueError("every line needs a query and a non-empty list of relevant sources")
+    if not rows or not all(
+        row.get("query") and _names_an_answer(row.get("relevant")) for row in rows
+    ):
+        raise ValueError(
+            "every line needs a query and at least one relevant source: a list of names, "
+            "or names with whole-number grades, one of them above 0"
+        )
     return rows
+
+
+def _names_an_answer(relevant: Any) -> bool:
+    if not isinstance(relevant, dict):
+        return bool(relevant)
+    grades = relevant.values()
+    return all(isinstance(g, int) for g in grades) and any(g > 0 for g in grades)
 
 
 def score(

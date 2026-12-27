@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `hybridrag eval` and `evaluate` accept grades: `"relevant": {"a.md": 2, "b.md": 1}`. A grade of 0 means not relevant.
 - The agent stops with the error when MongoDB refuses a search because it is overloaded. Before, the model got the error as text and could answer without the search.
-- The REST API answers an overload with 503 and `Retry-After: 10`. The command line and the MCP server say that the database is overloaded.
+- The REST API answers a request that fails on overload with 503 and `Retry-After: 10`. The command line and the MCP server say that the database is overloaded. An ingest says it in the result of each file it could not store.
 
 ### Fixed
 
@@ -21,11 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The benchmark reused one database per dataset, so documents you had removed stayed searchable. Each run now ingests into its own database and drops it, so it embeds the corpus again.
 - An overloaded MongoDB, or a role that may not list search indexes, was reported as "this MongoDB has no Search". You now get the real error.
 - The command line no longer asks whether MongoDB is running when the server itself answered with an error.
-- With `EMBEDDING=client`, changing the model made `hybridrag setup` send memories of different users and workspaces to the context model as one document, so each vector was shaped by the others. No text was shown to anyone. Each memory is now embedded alone, with one model call each.
+- With `EMBEDDING=client`, switching to client embeddings or changing their model made `hybridrag setup` send memories of different users and workspaces to the context model as one document, so each vector was shaped by the others. No text was shown to anyone. Each memory is now embedded alone, with one model call each.
 
 ### Upgrading
 
-Only if you changed the client embedding model on 1.0.0 and have memories: embed them again. In `mongosh`, in your HybridRAG database, run `db.memories.updateMany({}, {$unset: {vectors: ""}})`, then `hybridrag setup`. Until setup finishes, `recall` can miss memories.
+Only if, on 1.0.0, you switched from `EMBEDDING=auto` to `client` or changed the client embedding model, and you had memories by then: embed them again. In `mongosh`, in your HybridRAG database, run `db.memories.updateMany({}, {$unset: {vectors: ""}})`, then `hybridrag setup`. Until setup finishes, `recall` can miss memories.
 
 ## [1.0.0] - 2026-12-25
 
