@@ -8,6 +8,8 @@
 
 Your text, vectors, graph, conversations and memories live in one database. MongoDB creates the embeddings, merges the searches and walks the graph. Your code never copies data between stores.
 
+**Follow the build:** [X](https://x.com/romiluz01) · [Instagram, in Hebrew](https://www.instagram.com/agentic.eng/)
+
 ## Quick start
 
 You need Python 3.12 or later, Docker, and a Voyage AI key from Atlas or [voyageai.com](https://www.voyageai.com).
