@@ -10,6 +10,8 @@ Your text, vectors, graph, conversations and memories live in one database. Mong
 
 **Follow the build:** [X](https://x.com/romiluz01) · [Instagram, in Hebrew](https://www.instagram.com/agentic.eng/)
 
+**Also by me:** [Memongo](https://github.com/romiluz13/Memongo) (long-term memory for AI agents in one MongoDB) · [agent_with_memory](https://github.com/romiluz13/agent_with_memory) (memory for LangChain agents that users can see, correct and delete) · [jevmory](https://github.com/romiluz13/jevmory) (coding-agent memory made of verbatim quotes, plus an audit of your memory file)
+
 ## Quick start
 
 You need Python 3.12 or later, Docker, and a Voyage AI key from Atlas or [voyageai.com](https://www.voyageai.com).
